@@ -1,12 +1,13 @@
 import sys
 from PyQt5.QtWidgets import QApplication, QMainWindow, QWidget
-from PyQt5.QtGui import QImage
+from PyQt5.QtGui import QImage, QPen, QPainter
 from PyQt5.QtCore import Qt, QPoint
 
 # PHASE 1: implementing multiple layers (bottom-to-top list of QImages)
 # using the following references (will update as i work):
     # https://www.pythonguis.com/tutorials/pyqt6-bitmap-graphics/
     # https://www.geeksforgeeks.org/python/pyqt5-create-paint-application/
+    # https://www.youtube.com/watch?v=Mu1qi5kswxc
 
 class CanvasWidget(QWidget):
     def __init__(self, width=800, height=600):
@@ -40,6 +41,35 @@ class CanvasWidget(QWidget):
         self.layers.append(new_layer)
         self.active_layer_index=len(self.layers)-1
         self.update()
+
+    def mouseMoveEvent(self, event):
+        if (event.buttons() & Qt.LeftButton) and self.drawing:
+            #draw directly onto currently active layer
+            active_image=self.layers[self.active_layer_index]
+            painter=QPainter(active_image)
+            
+            #make standard smooth pen
+            pen=QPen(self.brush_color, self.brush_size, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
+            painter.setPen(pen)
+            
+            #connect previous+current pen positions to draw lines
+            painter.drawLine(self.last_point, event.pos())
+            painter.end()
+
+            self.last_point=event.pos()
+            self.update()
+ 
+    def mouseReleaseEvent(self, event):
+        if event.button()==Qt.LeftButton:
+            self.drawing=False
+
+    #compositing layers
+    def paintEvent(self, event):
+        canvas_painter=QPainter(self)
+        for layer in self.layers:
+            canvas_painter.drawImage(self.rect(), layer, layer.rect())
+        canvas_painter.end()
+
 
 #program window
 class FunPadWindow(QMainWindow):
