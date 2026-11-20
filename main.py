@@ -42,6 +42,12 @@ class CanvasWidget(QWidget):
         self.active_layer_index=len(self.layers)-1
         self.update()
 
+    #mouse event tracking 
+    def mousePressEvent(self, event):
+        if event.button()==Qt.LeftButton:
+            self.drawing=True
+            self.last_point=event.pos()
+
     def mouseMoveEvent(self, event):
         if (event.buttons() & Qt.LeftButton) and self.drawing:
             #draw directly onto currently active layer
