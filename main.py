@@ -1,11 +1,12 @@
 import sys
 from PyQt5.QtWidgets import QApplication, QMainWindow, QWidget
 from PyQt5.QtGui import QImage
-from PyQt5.QtCore import Qt
+from PyQt5.QtCore import Qt, QPoint
 
 # PHASE 1: implementing multiple layers (bottom-to-top list of QImages)
 # using the following references (will update as i work):
     # https://www.pythonguis.com/tutorials/pyqt6-bitmap-graphics/
+    # https://www.geeksforgeeks.org/python/pyqt5-create-paint-application/
 
 class CanvasWidget(QWidget):
     def __init__(self, width=800, height=600):
@@ -25,6 +26,20 @@ class CanvasWidget(QWidget):
         drawing_layer.fill(Qt.transparent)
         self.layers.append(drawing_layer)
         self.active_layer_index=1
+
+        #state variables
+        self.drawing=False
+        self.last_point=QPoint()
+        self.brush_color=Qt.black
+        self.brush_size=4
+
+    def add_layer(self):
+        #adds new transparent layer to the top of the stack
+        new_layer=QImage(self.size(), QImage.Format_ARGB32)
+        new_layer.fill(Qt.transparent)
+        self.layers.append(new_layer)
+        self.active_layer_index=len(self.layers)-1
+        self.update()
 
 #program window
 class FunPadWindow(QMainWindow):
