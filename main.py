@@ -1,6 +1,6 @@
 import sys
 from PyQt5.QtWidgets import QApplication, QMainWindow, QWidget
-from PyQt5.QtGui import QImage, QPen, QPainter
+from PyQt5.QtGui import QImage, QPen, QPainter, QColor
 from PyQt5.QtCore import Qt, QPoint
 
 # PHASE 1: implementing multiple layers (bottom-to-top list of QImages)
@@ -15,12 +15,14 @@ class CanvasWidget(QWidget):
         self.setFixedSize(width, height)
 
         self.layers=[]
+        self.layer_opacities=[]
         self.active_layer_index=0
 
-        #create base/canvas background (solid white)
-        base_layer=QImage(self.size(), QImage.Format_ARGB32)
-        base_layer.fill(Qt.white)
-        self.layers.append(base_layer)
+        #create base/canvas background (solid white at 100% opacity)
+        drawing_layer=QImage(self.size(), QImage.Format_ARGB32)
+        drawing_layer.fill(Qt.transparent)
+        self.layers.append(drawing_layer)
+        self.layer_opacities.append(1.0)
 
         #create transparent drawing layer 1 on top of the base
         drawing_layer=QImage(self.size(), QImage.Format_ARGB32)
@@ -31,8 +33,9 @@ class CanvasWidget(QWidget):
         #state variables
         self.drawing=False
         self.last_point=QPoint()
-        self.brush_color=Qt.black
+        self.brush_color=QColor(Qt.black)
         self.brush_size=4
+        self.eraser_mode=False
 
     def add_layer(self):
         #adds new transparent layer to the top of the stack
