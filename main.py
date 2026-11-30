@@ -13,6 +13,7 @@ from PyQt5.QtMultimedia import QSoundEffect
     # https://doc.qt.io/qt-5/qpainter.html#CompositionMode-enum
     # https://doc.qt.io/qt-5/qpainter.html#setOpacity
     # https://doc.qt.io/qt-5/qsoundeffect.html
+    # https://www.pythonguis.com/tutorials/pyqt-dialogs/
 
 
 class CanvasWidget(QWidget):
@@ -26,7 +27,7 @@ class CanvasWidget(QWidget):
 
         #create base/canvas background (solid white at 100% opacity)
         drawing_layer=QImage(self.size(), QImage.Format_ARGB32)
-        drawing_layer.fill(Qt.transparent)
+        drawing_layer.fill(Qt.white)
         self.layers.append(drawing_layer)
         self.layer_opacities.append(1.0)
 
@@ -52,6 +53,7 @@ class CanvasWidget(QWidget):
         new_layer=QImage(self.size(), QImage.Format_ARGB32)
         new_layer.fill(Qt.transparent)
         self.layers.append(new_layer)
+        self.layer_opacities.append(1.0)
         self.active_layer_index=len(self.layers)-1
         self.update()
 
@@ -113,6 +115,53 @@ class FunPadWindow(QMainWindow):
         toolbar_layout=QHBoxLayout()
         self.canvas=CanvasWidget(800, 600)
         #self.setCentralWidget(self.canvas)
+
+        self.color_btn=QPushButton("Brush Color")
+        self.update_color_button_style(self.canvas.brush_color)
+        self.color_btn.clicked.connect(self.choose_color)
+        toolbar_layout.addWidget(self.color_btn)
+
+        self.eraser_btn=QPushButton("Mode: Pen")
+        self.eraser_btn.setCheckable(True)
+        self.eraser_btn.setStyleSheet("padding:6px; font-weight:bold;")
+        self.eraser_btn.clicked.connect(self.toggle_eraser)
+        toolbar_layout.addWidget(self.eraser_btn)
+
+        main_layout.addLayout(toolbar_layout)
+        main_layout.addWidget(self.canvas)
+        central_widget.setLayout(main_layout)
+        self.setCentralWidget(central_widget)
+    
+
+    def play_ui_sound(self):
+        if self.click_sound.source().isValid():
+            self.click_sound.play()
+
+    def update_color_button_style(self, color):
+        text_color="white" if color.lightness()<128 else "black"
+        self.color_btn.setStyleSheet(f"background-color: {color.name()}; color: {text_color}; padding: 6px; font-weight: bold;")
+
+    def choose_color(self):
+        self.play_ui_sound()
+        color=QColorDialog.getColor(self.canvas.brush_color, self, "Select Brush Color")
+        if color.isValid():
+            self.canvas.brush_color=color
+            self.canvas.eraser_mode=False
+            self.eraser_btn.setChecked(False)
+            self.eraser_btn.setText("Mode: Pen")
+            self.eraser_btn.setStyleSheet("padding: 6px; font-weight: bold;")
+            self.update_color_button_style(color)
+
+    def toggle_eraser(self):
+        self.play_ui_sound()
+        self.canvas.eraser_mode=self.eraser_btn.isChecked()
+        if self.canvas.eraser_mode:
+            self.eraser_btn.setText("Mode: Eraser")
+            self.eraser_btn.setStyleSheet("background-color: #ffcccc; color: #900; padding: 6px; font-weight: bold;")
+        else:
+            self.eraser_btn.setText("Mode: Pen")
+            self.eraser_btn.setStyleSheet("padding: 6px; font-weight:bold;")
+
 
 
 if __name__=="__main__":
