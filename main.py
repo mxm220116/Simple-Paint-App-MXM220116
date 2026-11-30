@@ -1,7 +1,9 @@
+import os
 import sys
-from PyQt5.QtWidgets import QApplication, QMainWindow, QWidget
+from PyQt5.QtWidgets import QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QSlider, QLabel, QColorDialog
 from PyQt5.QtGui import QImage, QPen, QPainter, QColor
-from PyQt5.QtCore import Qt, QPoint
+from PyQt5.QtCore import Qt, QPoint, QUrl
+from PyQt5.QtMultimedia import QSoundEffect
 
 # PHASE 1: implementing multiple layers (bottom-to-top list of QImages)
 # using the following references (will update as i work):
@@ -10,6 +12,7 @@ from PyQt5.QtCore import Qt, QPoint
     # https://www.youtube.com/watch?v=Mu1qi5kswxc
     # https://doc.qt.io/qt-5/qpainter.html#CompositionMode-enum
     # https://doc.qt.io/qt-5/qpainter.html#setOpacity
+    # https://doc.qt.io/qt-5/qsoundeffect.html
 
 
 class CanvasWidget(QWidget):
@@ -97,9 +100,19 @@ class CanvasWidget(QWidget):
 class FunPadWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("FunPad-Phase 1 Prototype")
+        self.setWindowTitle("FunPad-Phase 2 Prototype")
+
+        self.click_sound=QSoundEffect()
+        sound_path=os.path.join(os.path.dirname(__file__), "water splash.mp3")
+        if os.path.exists(sound_path):
+            self.click_sound.setSource(QUrl.fromLocalFile(sound_path))
+            self.click_sound.setVolume(0.5)
+
+        central_widget=QWidget()
+        main_layout=QVBoxLayout()
+        toolbar_layout=QHBoxLayout()
         self.canvas=CanvasWidget(800, 600)
-        self.setCentralWidget(self.canvas)
+        #self.setCentralWidget(self.canvas)
 
 
 if __name__=="__main__":
