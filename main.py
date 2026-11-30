@@ -35,6 +35,7 @@ class CanvasWidget(QWidget):
         drawing_layer=QImage(self.size(), QImage.Format_ARGB32)
         drawing_layer.fill(Qt.transparent)
         self.layers.append(drawing_layer)
+        self.layer_opacities.append(1.0)
         self.active_layer_index=1
 
         #state variables
