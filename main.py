@@ -4,9 +4,9 @@ import random
 import sys
 
 from collections import deque
-from PyQt5.QtWidgets import QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QSlider, QLabel, QColorDialog
+from PyQt5.QtWidgets import QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QSlider, QLabel, QColorDialog, QFrame, QGridLayout
 from PyQt5.QtGui import QImage, QPen, QPainter, QColor
-from PyQt5.QtCore import Qt, QPoint, QUrl
+from PyQt5.QtCore import Qt, QPoint, QRect, QUrl
 from PyQt5.QtMultimedia import QSoundEffect, QMediaPlayer, QMediaPlaylist, QMediaContent
 
 # PHASE 1: implementing multiple layers (bottom-to-top list of QImages)
@@ -22,9 +22,10 @@ from PyQt5.QtMultimedia import QSoundEffect, QMediaPlayer, QMediaPlaylist, QMedi
 
 
 class CanvasWidget(QWidget):
-    def __init__(self, width=800, height=600):
+    def __init__(self, width=800, height=600, on_color_picked=None):
         super().__init__()
         self.setFixedSize(width, height)
+        self.on_color_picked=on_color_picked
 
         self.layers=[]
         self.layer_opacities=[]
@@ -44,11 +45,13 @@ class CanvasWidget(QWidget):
         self.active_layer_index=1
 
         #state variables
+        self.current_tool="brush"
         self.drawing=False
+        self.start_point=QPoint()
         self.last_point=QPoint()
+        self.current_point=QPoint()
         self.brush_color=QColor(Qt.black)
         self.brush_size=4
-        self.eraser_mode=False
 
     def set_active_layer_opacity(self, opacity_float):
         self.layer_opacities[self.active_layer_index]=opacity_float
@@ -62,6 +65,85 @@ class CanvasWidget(QWidget):
         self.layer_opacities.append(1.0)
         self.active_layer_index=len(self.layers)-1
         self.update()
+
+    def pick_color_at(self, pos):
+        if not self.rect().contains(pos):
+            return
+        composite=QImage(self.size(), QImage.Format_ARGB32)
+        painter=QPainter(composite)
+        for layer, opacity in zip(self.layers, self.layer_opacities):
+            painter.setOpacity(opacity)
+            painter.drawImage(0, 0, layer)
+        painter.end()
+
+        picked=QColor(composite.pixel(pos))
+        self.brush_color=picked
+        if self.on_color_picked:
+            self.on_color_picked(picked)
+
+    def flood_fill(self, start_pos):
+        if not self.rect().contains(start_pos):
+            return
+        img=self.layers[self.active_layer_index]
+        target_rgba=img.pixel(start_pos)
+        replacement_rgba=self.brush_color.rgba()
+        if target_rgba==replacement_rgba:
+            return
+
+        w, h=img.width(), img.height()
+        queue=deque([(start_pos.x(), start_pos.y())])
+        visited={(start_pos.x(), start_pos.y())}
+
+        while queue:
+            x, y=queue.popleft()
+            img.setPixel(x, y, replacement_rgba)
+            for nx, ny in ((x+1, y), (x-1, y), (x, y+1), (x, y-1)):
+                if 0<=nx<w and 0<=ny<h and (nx, ny) not in visited:
+                    if img.pixel(nx, ny)==target_rgba:
+                        visited.add((nx, ny))
+                        queue.append((nx, ny))
+        self.update()
+
+    def draw_freehand_step(self, pos):
+        active_image=self.layers[self.active_layer_index]
+        painter=QPainter(active_image)
+
+        if self.current_tool=="eraser":
+            painter.setCompositionMode(QPainter.CompositionMode_Clear)
+            pen=QPen(Qt.transparent, self.brush_size, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
+            painter.setPen(pen)
+            painter.drawLine(self.last_point, pos)
+        elif self.current_tool=="pencil":
+            pen=QPen(self.brush_color, 2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
+            painter.setPen(pen)
+            painter.drawLine(self.last_point, pos)
+        elif self.current_tool=="spray":
+            painter.setPen(QPen(self.brush_color, 2))
+            radius=max(6, self.brush_size*2)
+            for _ in range(radius*2):
+                dx=random.randint(-radius, radius)
+                dy=random.randint(-radius, radius)
+                if dx*dx+dy*dy<=radius*radius:
+                    painter.drawPoint(pos.x()+dx, pos.y()+dy)
+        else:  # standard brush
+            pen=QPen(self.brush_color, self.brush_size, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
+            painter.setPen(pen)
+            painter.drawLine(self.last_point, pos)
+
+        painter.end()
+        self.last_point=pos
+        self.update()
+
+    def draw_shape(self, painter, p1, p2):
+        pen=QPen(self.brush_color, self.brush_size, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
+        painter.setPen(pen)
+        rect=QRect(p1, p2).normalized()
+        if self.current_tool=="line":
+            painter.drawLine(p1, p2)
+        elif self.current_tool=="rect":
+            painter.drawRect(rect)
+        elif self.current_tool=="ellipse":
+            painter.drawEllipse(rect)
 
     #mouse event tracking 
     def mousePressEvent(self, event):
