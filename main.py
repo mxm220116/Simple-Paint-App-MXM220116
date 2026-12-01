@@ -2,11 +2,12 @@ import glob
 import os
 import random
 import sys
+import math
 
 from collections import deque
 from PyQt5.QtWidgets import QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QSlider, QLabel, QColorDialog, QFrame, QGridLayout
-from PyQt5.QtGui import QImage, QPen, QPainter, QColor
-from PyQt5.QtCore import Qt, QPoint, QRect, QUrl
+from PyQt5.QtGui import QImage, QPen, QPainter, QColor, QPolygonF
+from PyQt5.QtCore import Qt, QPoint, QPointF, QRect, QUrl
 from PyQt5.QtMultimedia import QSoundEffect, QMediaPlayer, QMediaPlaylist, QMediaContent
 
 # PHASE 1: implementing multiple layers (bottom-to-top list of QImages)
@@ -19,6 +20,8 @@ from PyQt5.QtMultimedia import QSoundEffect, QMediaPlayer, QMediaPlaylist, QMedi
     # https://doc.qt.io/qt-5/qsoundeffect.html
     # https://www.pythonguis.com/tutorials/pyqt-dialogs/
     # https://doc.qt.io/archives/qt-5.15/qmediaplaylist.html
+    # https://doc.qt.io/qt-5/qmediaplayer.html
+    # https://doc.qt.io/qt-5/qpainter.html#drawPolygon
 
 
 class CanvasWidget(QWidget):
@@ -144,6 +147,15 @@ class CanvasWidget(QWidget):
             painter.drawRect(rect)
         elif self.current_tool=="ellipse":
             painter.drawEllipse(rect)
+        elif self.current_tool=="star":
+            cx, cy=rect.center().x(), rect.center().y()
+            rx, ry=rect.width()/2.0, rect.height()/2.0
+            points=[]
+            for i in range(10):
+                angle=math.radians(-90+i*36)
+                scale=1.0 if i%2==0 else 0.4
+                points.append(QPointF(cx+rx*scale*math.cos(angle), cy+ry*scale*math.sin(angle)))
+            painter.drawPolygon(QPolygonF(points))
 
     #mouse event tracking 
     def mousePressEvent(self, event):
@@ -157,10 +169,10 @@ class CanvasWidget(QWidget):
             self.flood_fill(pos)
             return
 
-        self.drawing = True
-        self.start_point = pos
-        self.last_point = pos
-        self.current_point = pos
+        self.drawing=True
+        self.start_point=pos
+        self.last_point=pos
+        self.current_point=pos
         if self.current_tool in ("pencil", "brush", "spray", "eraser"):
             self.draw_freehand_step(pos)
 
@@ -168,14 +180,14 @@ class CanvasWidget(QWidget):
         if not ((event.buttons() & Qt.LeftButton) and self.drawing):
             return
         self.current_point=event.pos()
-        if self.current_tool in ("pencil" "brush", "spray", "eraser"):
-            self.draw_freehand_step(event.pos)
+        if self.current_tool in ("pencil", "brush", "spray", "eraser"):
+            self.draw_freehand_step(event.pos())
         else:
             self.update()
  
     def mouseReleaseEvent(self, event):
-        if event.button()==Qt.LeftButton and self.drawing():
-            if self.current_tool in ("line", "rect", "ellipse"):
+        if event.button()==Qt.LeftButton and self.drawing:
+            if self.current_tool in ("line", "rect", "ellipse", "star"):
                 painter=QPainter(self.layers[self.active_layer_index])
                 self.draw_shape(painter, self.start_point, event.pos())
                 painter.end()
@@ -189,7 +201,7 @@ class CanvasWidget(QWidget):
             canvas_painter.setOpacity(opacity)
             canvas_painter.drawImage(self.rect(), layer, layer.rect())
         canvas_painter.setOpacity(1.0)
-        if self.drawing and self.current_tool in ("line", "rect", "ellipse"):
+        if self.drawing and self.current_tool in ("line", "rect", "ellipse", "star"):
             self.draw_shape(canvas_painter, self.start_point, self. current_point)
         canvas_painter.end()
 
@@ -198,66 +210,222 @@ class CanvasWidget(QWidget):
 class FunPadWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("FunPad-Phase 2 Prototype")
+        self.setWindowTitle("FunPad Phase 2")
+        self.base_dir=os.path.dirname(os.path.abspath(__file__))
 
-        self.click_sound=QSoundEffect()
-        sound_path=os.path.join(os.path.dirname(__file__), "water splash.mp3")
-        if os.path.exists(sound_path):
-            self.click_sound.setSource(QUrl.fromLocalFile(sound_path))
-            self.click_sound.setVolume(0.5)
+        self.sfx_bank={}
+        self.load_sfx_bank()
+
+        self.playlist=QMediaPlaylist()
+        self.music_player=QMediaPlayer()
+        self.is_single_loop=False
 
         central_widget=QWidget()
         main_layout=QVBoxLayout()
-        toolbar_layout=QHBoxLayout()
-        self.canvas=CanvasWidget(800, 600)
+
+        music_bar=QHBoxLayout()
+        self.now_playing_label=QLabel("♫ Loading soundtrack...")
+        self.now_playing_label.setStyleSheet("font-weight: bold; color: #004e7c;")
+        music_bar.addWidget(self.now_playing_label, stretch=1)
+
+        self.prev_btn=QPushButton("⏮")
+        self.prev_btn.setToolTip("Previous Track")
+        self.prev_btn.clicked.connect(self.prev_track)
+        music_bar.addWidget(self.prev_btn)
+
+        self.play_pause_btn=QPushButton("⏸")
+        self.play_pause_btn.setToolTip("Pause / Play")
+        self.play_pause_btn.clicked.connect(self.toggle_music_playback)
+        music_bar.addWidget(self.play_pause_btn)
+
+        self.skip_btn=QPushButton("⏭")
+        self.skip_btn.setToolTip("Next Track")
+        self.skip_btn.clicked.connect(self.skip_track)
+        music_bar.addWidget(self.skip_btn)
+
+        self.loop_btn=QPushButton("🔁")
+        self.loop_btn.setToolTip("Loop: Playlist")
+        self.loop_btn.clicked.connect(self.toggle_loop_mode)
+        music_bar.addWidget(self.loop_btn)
+
+        self.bgm_slider=QSlider(Qt.Horizontal)
+        self.bgm_slider.setRange(0, 100)
+        self.bgm_slider.setValue(35)
+        self.bgm_slider.setFixedWidth(90)
+        self.bgm_slider.valueChanged.connect(self.music_player.setVolume)
+        music_bar.addWidget(QLabel("Vol:"))
+        music_bar.addWidget(self.bgm_slider)
+        main_layout.addLayout(music_bar)
+
+        workspace_layout=QHBoxLayout()
+        tool_panel=QVBoxLayout()
+        tool_grid=QGridLayout()
+        self.tool_buttons={}
+
+        tool_defs=[
+            ("pencil", "✏", "Pencil", "pencil.wav"),
+            ("brush", "🖌", "Brush", "paint.wav"),
+            ("spray", "💨", "Airbrush", "spray.wav"),
+            ("eraser", "🧽", "Eraser", "eraser.wav"),
+            ("bucket", "🪣", "Fill Bucket", "bucket.wav"),
+            ("dropper", "💉", "Eyedropper", "dropper.wav"),
+            ("line", "╱", "Line", "line.wav"),
+            ("rect", "▭", "Rectangle", "shape.wav"),
+            ("ellipse", "◯", "Ellipse", "shape.wav"),
+            ("star", "★", "Star", "star.wav"),
+        ]
+        for idx, (key, glyph, tooltip, sfx_name) in enumerate(tool_defs):
+            btn=QPushButton(glyph)
+            btn.setToolTip(tooltip)
+            btn.setCheckable(True)
+            btn.clicked.connect(lambda checked, k=key, s=sfx_name: self.select_tool(k, s))
+            self.tool_buttons[key]=btn
+            tool_grid.addWidget(btn, idx//2, idx%2)
+        tool_panel.addLayout(tool_grid)
+        
+        self.color_btn=QPushButton("Brush Color")
+        self.color_btn.clicked.connect(self.choose_color)
+        tool_panel.addWidget(self.color_btn)
+
+        #not used anymore? maybe some? still need to debug
         #self.setCentralWidget(self.canvas)
 
-        self.color_btn=QPushButton("Brush Color")
+        self.size_label=QLabel("Brush Size: 4px")
+        self.size_slider=QSlider(Qt.Horizontal)
+        self.size_slider.setRange(1, 50)
+        self.size_slider.setValue(4)
+        self.size_slider.valueChanged.connect(self.change_brush_size)
+        tool_panel.addWidget(self.size_label)
+        tool_panel.addWidget(self.size_slider)
+
+        self.opacity_label=QLabel("Layer Opacity: 100%")
+        self.opacity_slider=QSlider(Qt.Horizontal)
+        self.opacity_slider.setRange(0, 100)
+        self.opacity_slider.setValue(100)
+        self.opacity_slider.valueChanged.connect(self.change_layer_opacity)
+        tool_panel.addWidget(self.opacity_label)
+        tool_panel.addWidget(self.opacity_slider)
+        tool_panel.addStretch()
+
+        self.canvas=CanvasWidget(800, 600, on_color_picked=self.update_color_button_style)
         self.update_color_button_style(self.canvas.brush_color)
-        self.color_btn.clicked.connect(self.choose_color)
-        toolbar_layout.addWidget(self.color_btn)
 
-        self.eraser_btn=QPushButton("Mode: Pen")
-        self.eraser_btn.setCheckable(True)
-        self.eraser_btn.setStyleSheet("padding:6px; font-weight:bold;")
-        self.eraser_btn.clicked.connect(self.toggle_eraser)
-        toolbar_layout.addWidget(self.eraser_btn)
+        workspace_layout.addLayout(tool_panel)
+        workspace_layout.addWidget(self.canvas)
+        main_layout.addLayout(workspace_layout)
 
-        main_layout.addLayout(toolbar_layout)
-        main_layout.addWidget(self.canvas)
         central_widget.setLayout(main_layout)
         self.setCentralWidget(central_widget)
+
+        self.select_tool("brush", "paint.wav")
+        self.init_background_music()
     
 
-    def play_ui_sound(self):
-        if self.click_sound.source().isValid():
-            self.click_sound.play()
+    def load_sfx_bank(self):
+        sfx_folder=os.path.join(self.base_dir, "sound", "sfx")
+        for wav_path in glob.glob(os.path.join(sfx_folder, "*.wav")):
+            effect=QSoundEffect()
+            effect.setSource(QUrl.fromLocalFile(wav_path))
+            effect.setVolume(0.55)
+            self.sfx_bank[os.path.basename(wav_path)]=effect
+
+    def play_sfx(self, filename):
+        effect=self.sfx_bank.get(filename)
+        if effect and effect.source().isValid():
+            effect.play()
+
+    def init_background_music(self):
+        music_folder=os.path.join(self.base_dir, "sound", "music")
+        wav_files=glob.glob(os.path.join(music_folder, "*.wav"))
+        if not wav_files:
+            self.now_playing_label.setText("♫ No .wav files found in sound/music/")
+            return
+        random.shuffle(wav_files)
+        for path in wav_files:
+            self.playlist.addMedia(QMediaContent(QUrl.fromLocalFile(path)))
+        self.playlist.setPlaybackMode(QMediaPlaylist.Loop)
+        self.playlist.currentMediaChanged.connect(self.update_now_playing_display)
+        self.music_player.setPlaylist(self.playlist)
+        self.music_player.setVolume(35)
+        self.music_player.play()
+        self.update_now_playing_display(self.playlist.currentMedia())
+
+    def update_now_playing_display(self, media_content):
+        if not media_content.isNull():
+            name=os.path.splitext(os.path.basename(media_content.canonicalUrl().toLocalFile()))[0]
+            self.now_playing_label.setText(f"♫ Now Playing: {name}")
+
+    def prev_track(self):
+        self.play_sfx("pop.wav")
+        self.playlist.previous()
+        if self.music_player.state()!=QMediaPlayer.PlayingState:
+            self.music_player.play()
+            self.play_pause_btn.setText("⏸")
+
+    def toggle_music_playback(self):
+        self.play_sfx("pop.wav")
+        if self.music_player.state()==QMediaPlayer.PlayingState:
+            self.music_player.pause()
+            self.play_pause_btn.setText("▶")
+        else:
+            self.music_player.play()
+            self.play_pause_btn.setText("⏸")
+
+    def skip_track(self):
+        self.play_sfx("pop.wav")
+        self.playlist.next()
+        if self.music_player.state()!=QMediaPlayer.PlayingState:
+            self.music_player.play()
+            self.play_pause_btn.setText("⏸")
+
+    def toggle_loop_mode(self):
+        self.play_sfx("pop.wav")
+        self.is_single_loop=not self.is_single_loop
+        if self.is_single_loop:
+            self.playlist.setPlaybackMode(QMediaPlaylist.CurrentItemInLoop)
+            self.loop_btn.setText("🔂")
+            self.loop_btn.setToolTip("Loop: Single Song")
+        else:
+            self.playlist.setPlaybackMode(QMediaPlaylist.Loop)
+            self.loop_btn.setText("🔁")
+            self.loop_btn.setToolTip("Loop: Playlist")
+
+    def select_tool(self, tool_key, sfx_filename):
+        self.play_sfx(sfx_filename)
+        self.canvas.current_tool=tool_key
+        for key, btn in self.tool_buttons.items():
+            active=(key==tool_key)
+            btn.setChecked(active)
+            btn.setStyleSheet(
+                "background-color: #bde0fe; border: 1px solid #0077b6; font-weight: bold; padding: 5px;"
+                if active else "padding: 5px;"
+            )
 
     def update_color_button_style(self, color):
-        text_color="white" if color.lightness()<128 else "black"
-        self.color_btn.setStyleSheet(f"background-color: {color.name()}; color: {text_color}; padding: 6px; font-weight: bold;")
+        text_color="white" if color.lightness() < 128 else "black"
+        self.color_btn.setStyleSheet(
+            f"background-color: {color.name()}; color: {text_color}; padding: 6px; font-weight: bold;"
+        )
 
     def choose_color(self):
-        self.play_ui_sound()
+        self.play_sfx("open menu.wav")
         color=QColorDialog.getColor(self.canvas.brush_color, self, "Select Brush Color")
         if color.isValid():
+            self.play_sfx("confirmation.wav")
             self.canvas.brush_color=color
-            self.canvas.eraser_mode=False
-            self.eraser_btn.setChecked(False)
-            self.eraser_btn.setText("Mode: Pen")
-            self.eraser_btn.setStyleSheet("padding: 6px; font-weight: bold;")
             self.update_color_button_style(color)
-
-    def toggle_eraser(self):
-        self.play_ui_sound()
-        self.canvas.eraser_mode=self.eraser_btn.isChecked()
-        if self.canvas.eraser_mode:
-            self.eraser_btn.setText("Mode: Eraser")
-            self.eraser_btn.setStyleSheet("background-color: #ffcccc; color: #900; padding: 6px; font-weight: bold;")
+            if self.canvas.current_tool in ("eraser", "dropper"):
+                self.select_tool("brush", "paint.wav")
         else:
-            self.eraser_btn.setText("Mode: Pen")
-            self.eraser_btn.setStyleSheet("padding: 6px; font-weight:bold;")
+            self.play_sfx("close menu.wav")
 
+    def change_brush_size(self, value):
+        self.canvas.brush_size=value
+        self.size_label.setText(f"Brush Size: {value}px")
+
+    def change_layer_opacity(self, value):
+        self.opacity_label.setText(f"Layer Opacity: {value}%")
+        self.canvas.set_active_layer_opacity(value / 100.0)
 
 
 if __name__=="__main__":
