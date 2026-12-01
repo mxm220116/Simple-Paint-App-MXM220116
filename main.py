@@ -1,9 +1,13 @@
+import glob
 import os
+import random
 import sys
+
+from collections import deque
 from PyQt5.QtWidgets import QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QSlider, QLabel, QColorDialog
 from PyQt5.QtGui import QImage, QPen, QPainter, QColor
 from PyQt5.QtCore import Qt, QPoint, QUrl
-from PyQt5.QtMultimedia import QSoundEffect
+from PyQt5.QtMultimedia import QSoundEffect, QMediaPlayer, QMediaPlaylist, QMediaContent
 
 # PHASE 1: implementing multiple layers (bottom-to-top list of QImages)
 # using the following references (will update as i work):
@@ -14,6 +18,7 @@ from PyQt5.QtMultimedia import QSoundEffect
     # https://doc.qt.io/qt-5/qpainter.html#setOpacity
     # https://doc.qt.io/qt-5/qsoundeffect.html
     # https://www.pythonguis.com/tutorials/pyqt-dialogs/
+    # https://doc.qt.io/archives/qt-5.15/qmediaplaylist.html
 
 
 class CanvasWidget(QWidget):
