@@ -147,34 +147,40 @@ class CanvasWidget(QWidget):
 
     #mouse event tracking 
     def mousePressEvent(self, event):
-        if event.button()==Qt.LeftButton:
-            self.drawing=True
-            self.last_point=event.pos()
+        if event.button()!=Qt.LeftButton:
+            return
+        pos=event.pos()
+        if self.current_tool=="dropper":
+            self.pick_color_at(pos)
+            return
+        if self.current_tool=="bucket":
+            self.flood_fill(pos)
+            return
+
+        self.drawing = True
+        self.start_point = pos
+        self.last_point = pos
+        self.current_point = pos
+        if self.current_tool in ("pencil", "brush", "spray", "eraser"):
+            self.draw_freehand_step(pos)
 
     def mouseMoveEvent(self, event):
-        if (event.buttons() & Qt.LeftButton) and self.drawing:
-            #draw directly onto currently active layer
-            active_image=self.layers[self.active_layer_index]
-            painter=QPainter(active_image)
-
-            #erasing
-            if self.eraser_mode:
-                painter.setCompositionMode(QPainter.CompositionMode_Clear)
-                pen=QPen(Qt.transparent, self.brush_size, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
-            else:
-                painter.setCompositionMode(QPainter.CompositionMode_SourceOver)
-                pen=QPen(self.brush_color, self.brush_size, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
-            
-            #make standard smooth pen
-            painter.setPen(pen)
-            painter.drawLine(self.last_point, event.pos())
-            painter.end()
-            self.last_point=event.pos()
+        if not ((event.buttons() & Qt.LeftButton) and self.drawing):
+            return
+        self.current_point=event.pos()
+        if self.current_tool in ("pencil" "brush", "spray", "eraser"):
+            self.draw_freehand_step(event.pos)
+        else:
             self.update()
  
     def mouseReleaseEvent(self, event):
-        if event.button()==Qt.LeftButton:
+        if event.button()==Qt.LeftButton and self.drawing():
+            if self.current_tool in ("line", "rect", "ellipse"):
+                painter=QPainter(self.layers[self.active_layer_index])
+                self.draw_shape(painter, self.start_point, event.pos())
+                painter.end()
             self.drawing=False
+            self.update()
 
     #compositing layers
     def paintEvent(self, event):
@@ -183,6 +189,8 @@ class CanvasWidget(QWidget):
             canvas_painter.setOpacity(opacity)
             canvas_painter.drawImage(self.rect(), layer, layer.rect())
         canvas_painter.setOpacity(1.0)
+        if self.drawing and self.current_tool in ("line", "rect", "ellipse"):
+            self.draw_shape(canvas_painter, self.start_point, self. current_point)
         canvas_painter.end()
 
 
