@@ -117,7 +117,7 @@ class CanvasWidget(QWidget):
             painter.setPen(pen)
             painter.drawLine(self.last_point, pos)
         elif self.current_tool=="pencil":
-            pen=QPen(self.brush_color, 2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
+            pen=QPen(self.brush_color, self.brush_size, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
             painter.setPen(pen)
             painter.drawLine(self.last_point, pos)
         elif self.current_tool=="spray":
