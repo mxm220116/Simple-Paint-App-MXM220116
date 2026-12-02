@@ -18,7 +18,7 @@ from PyQt5.QtGui import (
     QKeySequence, QFont, QFontMetrics, QPixmap, QIcon, QCursor,
     QLinearGradient, QRadialGradient, QBrush
 )
-from PyQt5.QtCore import Qt, QPoint, QPointF, QRect, QUrl, QSize, QTimer
+from PyQt5.QtCore import Qt, QPoint, QPointF, QRect, QRectF, QUrl, QSize, QTimer
 from PyQt5.QtMultimedia import QSoundEffect, QMediaPlayer, QMediaPlaylist, QMediaContent
 
 # PHASE 3: fixing ui and adding any additional tools
@@ -534,6 +534,16 @@ class CanvasWidget(QWidget):
 
     def mouseMoveEvent(self, event):
         pos=event.pos()
+        if self.current_tool=="move":
+          if self.lasso_dragging:
+              self.lasso_offset+=(pos-self.lasso_drag_start)
+              self.lasso_drag_start=pos
+              self.update()
+          elif self.layer_moving:
+              self.layer_move_offset=pos-self.layer_move_start
+              self.update()
+          return
+
         if self.current_tool=="polygon" and self.poly_points:
             self.current_point=pos
             self.update()
@@ -560,6 +570,21 @@ class CanvasWidget(QWidget):
     def mouseReleaseEvent(self, event):
         if event.button()!=Qt.LeftButton:
             return
+        if self.current_tool=="move":
+          if self.lasso_dragging:
+              self.lasso_dragging=False
+          elif self.layer_moving:
+              shifted=QImage(self.size(), QImage.Format_ARGB32)
+              shifted.fill(Qt.white if self.active_layer_index==0 else Qt.transparent)
+              p=QPainter(shifted)
+              p.drawImage(self.layer_move_offset, self.layers[self.active_layer_index])
+              p.end()
+              self.layers[self.active_layer_index]=shifted
+              self.layer_moving=False
+              self.layer_move_offset=QPoint()
+          self.update()
+          return
+        
         if self.current_tool=="lasso":
             if self.lasso_dragging:
                 self.lasso_dragging=False
@@ -624,12 +649,14 @@ class CanvasWidget(QWidget):
     #compositing layers
     def paintEvent(self, event):
         canvas_painter=QPainter(self)
-        for layer, opacity, visible in zip(self.layers, self.layer_opacities, self.layer_visible):
+        for idx, (layer, opacity, visible) in enumerate(zip(self.layers, self.layer_opacities, self.layer_visible)):
             if not visible:
                 continue
             canvas_painter.setOpacity(opacity)
-            canvas_painter.drawImage(self.rect(), layer, layer.rect())
+            offset=self.layer_move_offset if (self.layer_moving and idx==self.active_layer_index) else QPoint(0, 0)
+            canvas_painter.drawImage(offset, layer)
         canvas_painter.setOpacity(1.0)
+
         if self.drawing and self.current_tool in ("line", "rect", "ellipse", "star", "round_rect", "triangle"):
             self.draw_shape(canvas_painter, self.start_point, self. current_point)
         elif self.current_tool=="curve" and self.curve_stage>0:
@@ -844,7 +871,7 @@ class CanvasWidget(QWidget):
 class FunPadWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("FunPad Phase 3")
+        self.setWindowTitle("FunPad!")
         self.base_dir=os.path.dirname(os.path.abspath(__file__))
 
         self.sfx_bank={}
