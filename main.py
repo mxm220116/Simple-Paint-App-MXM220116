@@ -3,10 +3,11 @@ import os
 import random
 import sys
 import math
+import json
 
 from collections import deque
-from PyQt5.QtWidgets import QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QSlider, QLabel, QColorDialog, QFrame, QGridLayout
-from PyQt5.QtGui import QImage, QPen, QPainter, QColor, QPolygonF
+from PyQt5.QtWidgets import QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QSlider, QLabel, QColorDialog, QFrame, QGridLayout, QListWidget, QMessageBox, QShortcut
+from PyQt5.QtGui import QImage, QPen, QPainter, QColor, QPolygonF, QPolygon, QPainterPath, QKeySequence
 from PyQt5.QtCore import Qt, QPoint, QPointF, QRect, QUrl
 from PyQt5.QtMultimedia import QSoundEffect, QMediaPlayer, QMediaPlaylist, QMediaContent
 
@@ -22,6 +23,15 @@ from PyQt5.QtMultimedia import QSoundEffect, QMediaPlayer, QMediaPlaylist, QMedi
     # https://doc.qt.io/archives/qt-5.15/qmediaplaylist.html
     # https://doc.qt.io/qt-5/qmediaplayer.html
     # https://doc.qt.io/qt-5/qpainter.html#drawPolygon
+    # https://doc.qt.io/qt-5/qpainterpath.html#quadTo
+    # https://www.pythonguis.com/tutorials/pyqt-dialogs
+    # https://doc.qt.io/qt-5/qmessagebox.html
+    # https://doc.qt.io/qt-5/qshortcut.html
+    # https://doc.qt.io/qt-5/qimage.html#save
+
+
+
+
 
 
 class CanvasWidget(QWidget):
@@ -54,7 +64,15 @@ class CanvasWidget(QWidget):
         self.last_point=QPoint()
         self.current_point=QPoint()
         self.brush_color=QColor(Qt.black)
-        self.brush_size=4
+        self.bruself.layer_names=["Background", "Layer 1"]
+        self.layer_visible=[True, True]
+        self.undo_stack=[]
+        self.redo_stack=[]
+
+        self.curve_stage=0
+        self.curve_start=QPoint()
+        self.curve_end=QPoint()
+        self.curve_control=QPoint()
 
     def set_active_layer_opacity(self, opacity_float):
         self.layer_opacities[self.active_layer_index]=opacity_float
@@ -205,12 +223,96 @@ class CanvasWidget(QWidget):
             self.draw_shape(canvas_painter, self.start_point, self. current_point)
         canvas_painter.end()
 
+    def save_undo_state(self):
+        snapshot=(
+            [layer.copy() for layer in self.layers],
+            list(self.layer_opacities),
+            list(self.layer_names),
+            list(self.layer_visible),
+            self.active_layer_index
+        )
+        self.undo_stack.append(snapshot)
+        if len(self.undo_stack)>20:
+            self.undo_stack.pop(0)
+        self.redo_stack.clear()
+
+    def undo(self):
+        if not self.undo_stack:
+            return False
+        current=(
+            [layer.copy() for layer in self.layers],
+            list(self.layer_opacities),
+            list(self.layer_names),
+            list(self.layer_visible),
+            self.active_layer_index
+        )
+        self.redo_stack.append(current)
+        self.layers, self.layer_opacities, self.layer_names, self.layer_visible, self.active_layer_index=self.undo_stack.pop()
+        self.update()
+        return True
+
+    def redo(self):
+        if not self.redo_stack:
+            return False
+        current=(
+            [layer.copy() for layer in self.layers],
+            list(self.layer_opacities),
+            list(self.layer_names),
+            list(self.layer_visible),
+            self.active_layer_index
+        )
+        self.undo_stack.append(current)
+        self.layers, self.layer_opacities, self.layer_names, self.layer_visible, self.active_layer_index=self.redo_stack.pop()
+        self.update()
+        return True
+
+    def clear_all_layers(self):
+        self.save_undo_state()
+        for i, layer in enumerate(self.layers):
+            layer.fill(Qt.white if i==0 else Qt.transparent)
+        self.update()
+
+    def save_session(self, folder_path):
+        os.makedirs(folder_path, exist_ok=True)
+        meta=[]
+        for idx, (layer, opacity, name, vis) in enumerate(zip(self.layers, self.layer_opacities, self.layer_names, self.layer_visible)):
+            fname=f"layer_{idx}.png"
+            layer.save(os.path.join(folder_path, fname), "PNG")
+            meta.append({"file": fname, "opacity": opacity, "name": name, "visible": vis})
+        with open(os.path.join(folder_path, "session.json"), "w") as f:
+            json.dump({"active": self.active_layer_index, "layers": meta}, f)
+
+    def load_session(self, folder_path):
+        meta_file=os.path.join(folder_path, "session.json")
+        if not os.path.exists(meta_file):
+            return False
+        with open(meta_file, "r") as f:
+            data=json.load(f)
+        loaded_layers, loaded_opacities, loaded_names, loaded_vis=[], [], [], []
+        for item in data["layers"]:
+            img=QImage(os.path.join(folder_path, item["file"]))
+            if img.isNull():
+                return False
+            loaded_layers.append(img.convertToFormat(QImage.Format_ARGB32))
+            loaded_opacities.append(item["opacity"])
+            loaded_names.append(item["name"])
+            loaded_vis.append(item.get("visible", True))
+        if loaded_layers:
+            self.layers=loaded_layers
+            self.layer_opacities=loaded_opacities
+            self.layer_names=loaded_names
+            self.layer_visible=loaded_vis
+            self.active_layer_index=min(data.get("active", 1), len(self.layers) - 1)
+            self.update()
+            return True
+        return False
+
 
 #program window
 class FunPadWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("FunPad Phase 2")
+        self.setWindowTitle("FunPad Phase 3")
         self.base_dir=os.path.dirname(os.path.abspath(__file__))
 
         self.sfx_bank={}
