@@ -460,11 +460,24 @@ class CanvasWidget(QWidget):
 
     #mouse event tracking 
     def mousePressEvent(self, event):
-        if self.current_tool!="lasso" and self.lasso_floating is not None:
+        if self.current_tool not in ("lasso", "move") and self.lasso_floating is not None: 
             self.commit_lasso()
         if event.button()!=Qt.LeftButton:
             return
+        
         pos=event.pos()
+        if self.current_tool=="move":
+          if self.lasso_floating is not None:
+              self.lasso_dragging=True
+              self.lasso_drag_start=pos
+          else:
+              self.save_undo_state()
+              self.layer_moving=True
+              self.layer_move_start=pos
+              self.layer_move_offset=QPoint(0, 0)
+          self.update()
+          return
+
         if self.current_tool=="dropper":
             self.pick_color_at(pos)
             return
@@ -472,15 +485,13 @@ class CanvasWidget(QWidget):
             self.flood_fill(pos)
             return
         if self.current_tool=="text":
-            dlg=TextToolDialog(self)
+            dlg=TextToolDialog(self.brush_color, self)
             if dlg.exec_()==QDialog.Accepted:
-                text, font=dlg.get_text_data()
+                text, font, color, effect=dlg.get_text_data()
                 if text.strip():
                     self.save_undo_state()
                     painter=QPainter(self.layers[self.active_layer_index])
-                    painter.setPen(QPen(self.brush_color))
-                    painter.setFont(font)
-                    painter.drawText(pos, text)
+                    self.draw_styled_text(painter, pos, text, font, color, effect)
                     painter.end()
                     self.update()
             return
