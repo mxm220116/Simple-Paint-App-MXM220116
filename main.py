@@ -10,10 +10,15 @@ from PyQt5.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QPushButton, QSlider, QLabel, QColorDialog, QFrame, QGridLayout,
     QListWidget, QMessageBox, QShortcut, QDialog, QLineEdit,
-    QFontComboBox, QSpinBox, QCheckBox, QDialogButtonBox, QFileDialog
+    QFontComboBox, QSpinBox, QCheckBox, QDialogButtonBox, QFileDialog,
+    QComboBox, QScrollArea
 )
-from PyQt5.QtGui import QImage, QPen, QPainter, QColor, QPolygonF, QPolygon, QPainterPath, QKeySequence, QFont
-from PyQt5.QtCore import Qt, QPoint, QPointF, QRect, QUrl
+from PyQt5.QtGui import (
+    QImage, QPen, QPainter, QColor, QPolygonF, QPolygon, QPainterPath,
+    QKeySequence, QFont, QFontMetrics, QPixmap, QIcon, QCursor,
+    QLinearGradient, QRadialGradient, QBrush
+)
+from PyQt5.QtCore import Qt, QPoint, QPointF, QRect, QUrl, QSize, QTimer
 from PyQt5.QtMultimedia import QSoundEffect, QMediaPlayer, QMediaPlaylist, QMediaContent
 
 # PHASE 3: fixing ui and adding any additional tools
@@ -37,30 +42,120 @@ from PyQt5.QtMultimedia import QSoundEffect, QMediaPlayer, QMediaPlaylist, QMedi
     # https://doc.qt.io/qt-5/qfont.html
     # https://doc.qt.io/qt-5/qfiledialog.html#getSaveFileName
     # https://doc.qt.io/qt-5/qpainter.html#setClipPath
+    # https://doc.qt.io/qt-5/qclipboard.html
+    # https://doc.qt.io/qt-5/qfiledialog.html#getOpenFileName
+    # https://doc.qt.io/qt-5/qicon.html
+    # https://doc.qt.io/qt-5/qcursor.html
+    # https://doc.qt.io/qt-5/qtimer.html
+    # https://doc.qt.io/qt-5/qradialgradient.html
+    # https://doc.qt.io/qt-5/qscrollarea.html
 
+THEMES={
+    "Aqua Aero": {"bg_top": "#d8f3ff", "bg_bot": "#89d4ff", "panel": "rgba(255, 255, 255, 195)", "border": "#38a3d1", "btn_top": "#ffffff", "btn_bot": "#bce8ff", "accent": "#0077b6", "text": "#003554"},
+    "Eco Lime": {"bg_top": "#e8ffd8", "bg_bot": "#9ee37d", "panel": "rgba(255, 255, 255, 195)", "border": "#4ea832", "btn_top": "#ffffff", "btn_bot": "#ccf5b8", "accent": "#2d6a4f", "text": "#1b4332"},
+    "Sunset Vista": {"bg_top": "#fff0db", "bg_bot": "#ffb482", "panel": "rgba(255, 255, 255, 195)", "border": "#e07a3f", "btn_top": "#ffffff", "btn_bot": "#ffd6ba", "accent": "#c8553d", "text": "#5c2018"},
+    "Lavender Glass": {"bg_top": "#f3e8ff", "bg_bot": "#c8b6ff", "panel": "rgba(255, 255, 255, 195)", "border": "#8367c7", "btn_top": "#ffffff", "btn_bot": "#e2d4ff", "accent": "#5e548e", "text": "#231942"},
+}
 
+def create_aero_icon(kind, accent="#0077b6"):
+    pm=QPixmap(28, 28)
+    pm.fill(Qt.transparent)
+    p=QPainter(pm)
+    p.setRenderHint(QPainter.Antialiasing)
+    grad=QLinearGradient(0, 2, 0, 26)
+    grad.setColorAt(0.0, QColor("#ffffff"))
+    grad.setColorAt(0.45, QColor("#d9f4ff"))
+    grad.setColorAt(1.0, QColor(accent).lighter(145))
+    p.setBrush(QBrush(grad))
+    p.setPen(QPen(QColor(accent), 1.4))
+    p.drawRoundedRect(2, 2, 24, 24, 7, 7)
 
+    fg=QPen(QColor("#003554"), 2.0, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
+    p.setPen(fg)
+    p.setBrush(Qt.NoBrush)
+    if kind=="pencil":
+        p.drawLine(8, 20, 19, 9)
+    elif kind=="brush":
+        p.drawLine(9, 19, 18, 10)
+        p.setBrush(QColor(accent))
+        p.drawEllipse(16, 7, 5, 5)
+    elif kind=="spray":
+        p.drawRect(9, 13, 6, 8)
+        for dx, dy in [(18, 9), (21, 11), (19, 14)]:
+            p.drawPoint(dx, dy)
+    elif kind=="eraser":
+        p.setBrush(QColor("#ff8fab"))
+        p.drawRoundedRect(8, 11, 12, 7, 2, 2)
+    elif kind=="bucket":
+        p.drawRect(9, 11, 8, 9)
+        p.drawArc(9, 7, 8, 8, 0, 180*16)
+    elif kind=="dropper":
+        p.drawLine(9, 19, 17, 11)
+        p.drawEllipse(16, 8, 4, 4)
+    elif kind=="lasso":
+        p.setPen(QPen(QColor("#003554"), 1.7, Qt.DashLine))
+        p.drawEllipse(7, 8, 14, 11)
+    elif kind=="move":
+        p.drawLine(14, 6, 14, 22)
+        p.drawLine(6, 14, 22, 14)
+    elif kind=="text":
+        p.setFont(QFont("Trebuchet MS", 13, QFont.Bold))
+        p.drawText(QRect(2, 2, 24, 24), Qt.AlignCenter, "T")
+    elif kind=="line":
+        p.drawLine(8, 20, 20, 8)
+    elif kind=="rect":
+        p.drawRect(8, 9, 12, 10)
+    elif kind=="round_rect":
+        p.drawRoundedRect(8, 9, 12, 10, 4, 4)
+    elif kind=="ellipse":
+        p.drawEllipse(8, 9, 12, 10)
+    elif kind=="triangle":
+        p.drawPolygon(QPolygon([QPoint(14, 8), QPoint(8, 20), QPoint(20, 20)]))
+    elif kind=="star":
+        pts=[QPointF(14+(7 if i % 2==0 else 3)*math.cos(math.radians(-90+i*36)),
+                       14+(7 if i % 2==0 else 3)*math.sin(math.radians(-90+i*36))) for i in range(10)]
+        p.drawPolygon(QPolygonF(pts))
+    elif kind=="polygon":
+        p.drawPolygon(QPolygon([QPoint(14, 7), QPoint(20, 12), QPoint(18, 20), QPoint(10, 20), QPoint(8, 12)]))
+    elif kind=="curve":
+        path=QPainterPath(QPointF(8, 19))
+        path.quadTo(QPointF(14, 5), QPointF(20, 18))
+        p.drawPath(path)
+    p.end()
+    return QIcon(pm)
 
-
-
-
+def create_retro_cursor():
+    pm=QPixmap(28, 28)
+    pm.fill(Qt.transparent)
+    p=QPainter(pm)
+    p.setRenderHint(QPainter.Antialiasing)
+    arrow=QPolygon([QPoint(2, 2), QPoint(2, 21), QPoint(7, 16), QPoint(11, 24), QPoint(14, 22), QPoint(10, 14), QPoint(17, 14)])
+    grad=QLinearGradient(2, 2, 16, 22)
+    grad.setColorAt(0.0, QColor("#ffffff"))
+    grad.setColorAt(0.5, QColor("#72efdd"))
+    grad.setColorAt(1.0, QColor("#0077b6"))
+    p.setBrush(QBrush(grad))
+    p.setPen(QPen(QColor("#003554"), 1.5))
+    p.drawPolygon(arrow)
+    p.end()
+    return QCursor(pm, 2, 2)
 
 class TextToolDialog(QDialog):
-    def __init__(self, parent=None):
+    def __init__(self, initial_color, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Add Text")
+        self.setWindowTitle("Add WordArt / Text")
+        self.text_color=QColor(initial_color)
         layout=QVBoxLayout(self)
 
         layout.addWidget(QLabel("Enter Text:"))
         self.text_input=QLineEdit()
-        self.text_input.setPlaceholderText("Type something...")
         layout.addWidget(self.text_input)
 
         row=QHBoxLayout()
         self.font_box=QFontComboBox()
         self.size_spin=QSpinBox()
         self.size_spin.setRange(8, 144)
-        self.size_spin.setValue(24)
+        self.size_spin.setValue(28)
         row.addWidget(self.font_box)
         row.addWidget(QLabel("Size:"))
         row.addWidget(self.size_spin)
@@ -69,21 +164,132 @@ class TextToolDialog(QDialog):
         style_row=QHBoxLayout()
         self.bold_chk=QCheckBox("Bold")
         self.italic_chk=QCheckBox("Italic")
+        self.color_btn=QCheckBox("Text Color")
+        self.color_btn.clicked.connect(self.pick_text_color)
+        self._refresh_color_btn()
         style_row.addWidget(self.bold_chk)
         style_row.addWidget(self.italic_chk)
+        style_row.addWidget(self.color_btn)
         layout.addLayout(style_row)
+
+        #effects
+        effect_row=QHBoxLayout()
+        effect_row.addWidget(QLabel("Retro Style:"))
+        self.effect_combo=QComboBox()
+        self.effect_combo.addItems(["Normal", "Wavy (MS Paint)", "Arc / Rainbow", "Drop Shadow", "Bubble Outline"])
+        effect_row.addWidget(self.effect_combo)
+        layout.addLayout(effect_row)
 
         buttons=QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
 
+    def _refresh_color_btn(self):
+        fg="white" if self.text_color.lightness()<128 else "black"
+        self.color_btn.setStyleSheet(f"background-color: {self.text_color.name()}; color: {fg}; font-weight: bold;")
+
+    def pick_text_color(self):
+        c=QColorDialog.getColor(self.text_color, self, "Select Text Color")
+        if c.isValid():
+            self.text_color=c
+            self._refresh_color_btn()
+
+
     def get_text_data(self):
         font=self.font_box.currentFont()
         font.setPointSize(self.size_spin.value())
         font.setBold(self.bold_chk.isChecked())
         font.setItalic(self.italic_chk.isChecked())
-        return self.text_input.text(), font
+        return self.text_input.text(), font, self.text_color, self.effect_combo.currentText()
+
+class AeroAquariumOverlay(QWidget):
+    def __init__(self, parent, on_bubble_pop=None):
+        super().__init__(parent)
+        self.on_bubble_pop=on_bubble_pop
+        self.setAttribute(Qt.WA_NoSystemBackground)
+        self.setMouseTracking(True)
+        self.mouse_pos=QPoint(-100, -100)
+        self.bubbles=[self._new_bubble(random.randint(50, 700)) for _ in range(14)]
+        self.fish=[
+            {"x": 120.0, "y": 54.0, "vx": 1.3, "c1": "#ff9e00", "c2": "#ff5400", "size": 16},
+            {"x": 680.0, "y": 58.0, "vx": -1.1, "c1": "#00f5d4", "c2": "#00bbf9", "size": 14},
+            {"x": 420.0, "y": 690.0, "vx": 0.9, "c1": "#ff70a6", "c2": "#ff9770", "size": 15},
+        ]
+        self.timer=QTimer(self)
+        self.timer.timeout.connect(self.tick)
+        self.timer.start(35)
+
+    def _new_bubble(self, start_y=None):
+        w, h=max(800, self.width()), max(700, self.height())
+        side_x=random.choice([random.randint(6, 28), random.randint(w-30, w-8)])
+        return {"x": float(side_x), "y": float(start_y if start_y is not None else h-10),
+                "r": random.randint(5, 11), "vy": random.uniform(0.7, 1.6), "phase": random.uniform(0, 6.28)}
+
+    def tick(self):
+        w, h=max(800, self.width()), max(700, self.height())
+        for b in self.bubbles:
+            b["y"]-=b["vy"]
+            b["phase"]+=0.08
+            b["x"]+=math.sin(b["phase"])*0.35
+            if b["y"]<42:
+                b.update(self._new_bubble(h-8))
+        self.fish[2]["y"]=float(h-16)
+        for f in self.fish:
+            dist=math.hypot(self.mouse_pos.x()-f["x"], self.mouse_pos.y()-f["y"])
+            f["x"]+=f["vx"]*(2.4 if dist<65 else 1.0)
+            if f["x"]>w-35: f["vx"]=-abs(f["vx"])
+            elif f["x"]<35: f["vx"]=abs(f["vx"])
+        self.update()
+
+    def _hit_entity(self, pos):
+        for i, b in enumerate(self.bubbles):
+            if math.hypot(pos.x()-b["x"], pos.y()-b["y"])<=b["r"]+6:
+                return ("bubble", i)
+        for i, f in enumerate(self.fish):
+            if math.hypot(pos.x()-f["x"], pos.y()-f["y"])<=f["size"]+8:
+                return ("fish", i)
+        return None
+
+    def mouseMoveEvent(self, event):
+        self.mouse_pos=event.pos()
+        if not self._hit_entity(event.pos()):
+            event.ignore()
+
+    def mousePressEvent(self, event):
+        hit=self._hit_entity(event.pos())
+        if hit:
+            kind, idx=hit
+            if kind=="bubble": self.bubbles[idx]=self._new_bubble()
+            elif kind=="fish": self.fish[idx]["vx"]*= -1.5
+            if self.on_bubble_pop: self.on_bubble_pop()
+            self.update()
+        else:
+            event.ignore()
+
+    def paintEvent(self, event):
+        p=QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        for b in self.bubbles:
+            cx, cy, r=b["x"], b["y"], b["r"]
+            grad=QRadialGradient(cx-r*0.3, cy-r*0.3, r*1.2)
+            grad.setColorAt(0.0, QColor(255, 255, 255, 220))
+            grad.setColorAt(0.6, QColor(144, 224, 239, 130))
+            grad.setColorAt(1.0, QColor(0, 180, 216, 180))
+            p.setBrush(QBrush(grad))
+            p.setPen(QPen(QColor(255, 255, 255, 200), 1))
+            p.drawEllipse(QPointF(cx, cy), r, r)
+        for f in self.fish:
+            cx, cy, s=f["x"], f["y"], f["size"]
+            d=1 if f["vx"]>=0 else -1
+            grad=QLinearGradient(cx-s, cy-s*0.5, cx+s, cy+s*0.5)
+            grad.setColorAt(0.0, QColor(f["c1"]))
+            grad.setColorAt(1.0, QColor(f["c2"]))
+            p.setBrush(QBrush(grad))
+            p.setPen(QPen(QColor(255, 255, 255, 210), 1.2))
+            p.drawEllipse(QPointF(cx, cy), s, s*0.52)
+            p.drawPolygon(QPolygonF([QPointF(cx-d*s*0.8, cy), QPointF(cx-d*s*1.5, cy-s*0.45), QPointF(cx-d*s*1.5, cy+s*0.45)]))
+        p.end()
 
 class CanvasWidget(QWidget):
     def __init__(self, width=800, height=600, on_color_picked=None):
@@ -137,7 +343,9 @@ class CanvasWidget(QWidget):
         self.lasso_offset=QPoint()
         self.lasso_dragging=False
         self.lasso_drag_start=QPoint()
-
+        self.layer_moving=False
+        self.layer_move_start=QPoint()
+        self.layer_move_offset=QPoint()
 
 
     def set_active_layer_opacity(self, opacity_float):
@@ -346,7 +554,7 @@ class CanvasWidget(QWidget):
                 self.lasso_dragging=False
                 self.update()
                 return
-            if self.drawing and len(self.lasso_points) >= 3:
+            if self.drawing and len(self.lasso_points)>=3:
                 path=QPainterPath(QPointF(self.lasso_points[0]))
                 for pt in self.lasso_points[1:]:
                     path.lineTo(QPointF(pt))
@@ -413,7 +621,7 @@ class CanvasWidget(QWidget):
         canvas_painter.setOpacity(1.0)
         if self.drawing and self.current_tool in ("line", "rect", "ellipse", "star", "round_rect", "triangle"):
             self.draw_shape(canvas_painter, self.start_point, self. current_point)
-        elif self.current_tool=="curve" and self.curve_stage > 0:
+        elif self.current_tool=="curve" and self.curve_stage>0:
             canvas_painter.setPen(QPen(self.brush_color, self.brush_size, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
             path=QPainterPath(self.curve_start)
             ctrl=self.current_point if self.curve_stage==2 else self.curve_control
@@ -426,12 +634,12 @@ class CanvasWidget(QWidget):
         if self.lasso_path is not None:
             canvas_painter.setPen(QPen(Qt.darkBlue, 1, Qt.DashLine))
             canvas_painter.drawPath(self.lasso_path.translated(self.lasso_offset))
-        elif self.current_tool=="lasso" and len(self.lasso_points) > 1:
+        elif self.current_tool=="lasso" and len(self.lasso_points)>1:
             canvas_painter.setPen(QPen(Qt.darkBlue, 1, Qt.DashLine))
             canvas_painter.drawPolyline(QPolygon(self.lasso_points))
         elif self.current_tool=="polygon" and self.poly_points:
             canvas_painter.setPen(QPen(self.brush_color, self.brush_size, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-            canvas_painter.drawPolyline(QPolygon(self.poly_points + [self.current_point]))
+            canvas_painter.drawPolyline(QPolygon(self.poly_points+[self.current_point]))
         canvas_painter.end()
 
     def save_undo_state(self):
@@ -530,7 +738,7 @@ class CanvasWidget(QWidget):
         self.update()
 
     def finish_polygon(self):
-        if len(self.poly_points) >= 3:
+        if len(self.poly_points)>=3:
             self.save_undo_state()
             painter=QPainter(self.layers[self.active_layer_index])
             painter.setPen(QPen(self.brush_color, self.brush_size, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
@@ -550,6 +758,75 @@ class CanvasWidget(QWidget):
             painter.drawImage(0, 0, layer)
         painter.end()
         return composite.save(file_path)
+
+    def import_image_as_layer(self, file_path):
+        img=QImage(file_path)
+        if img.isNull(): return False
+        self.commit_lasso()
+        self.save_undo_state()
+        scaled=img.convertToFormat(QImage.Format_ARGB32).scaled(self.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        new_layer=QImage(self.size(), QImage.Format_ARGB32)
+        new_layer.fill(Qt.transparent)
+        p=QPainter(new_layer)
+        p.drawImage((self.width()-scaled.width())//2, (self.height()-scaled.height())//2, scaled)
+        p.end()
+        self.layers.append(new_layer)
+        self.layer_opacities.append(1.0)
+        self.layer_names.append(os.path.splitext(os.path.basename(file_path))[0][:14])
+        self.layer_visible.append(True)
+        self.active_layer_index=len(self.layers)-1
+        self.update()
+        return True
+
+    def copy_selection_to_clipboard(self):
+        cb=QApplication.clipboard()
+        if self.lasso_floating is not None:
+            out=QImage(self.size(), QImage.Format_ARGB32)
+            out.fill(Qt.transparent)
+            p=QPainter(out)
+            p.drawImage(self.lasso_offset, self.lasso_floating)
+            p.end()
+            cb.setImage(out)
+        else:
+            cb.setImage(self.layers[self.active_layer_index])
+        return True
+
+    def paste_from_clipboard(self):
+        img=QApplication.clipboard().image()
+        if img.isNull(): return False
+        self.commit_lasso()
+        self.save_undo_state()
+        pasted=img.convertToFormat(QImage.Format_ARGB32)
+        if pasted.size()!=self.size():
+            pasted=pasted.scaled(self.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        self.lasso_floating=pasted
+        self.lasso_offset=QPoint(18, 18)
+        path=QPainterPath()
+        path.addRect(QRectF(0, 0, pasted.width(), pasted.height()))
+        self.lasso_path=path
+        self.update()
+        return True
+
+    def draw_styled_text(self, painter, pos, text, font, color, effect):
+        painter.setFont(font)
+        fm=QFontMetrics(font)
+        if effect=="Drop Shadow":
+            painter.setPen(QPen(QColor(0, 40, 70, 140)))
+            painter.drawText(pos+QPoint(3, 3), text)
+        elif effect=="Bubble Outline":
+            painter.setPen(QPen(Qt.white))
+            for dx, dy in [(-2,0),(2,0),(0,-2),(0,2),(-2,-2),(2,2),(-2,2),(2,-2)]:
+                painter.drawText(pos+QPoint(dx, dy), text)
+        if effect in ("Wavy (MS Paint)", "Arc / Rainbow"):
+            x, n=pos.x(), max(1, len(text)-1)
+            for idx, ch in enumerate(text):
+                y_off=int(math.sin(idx * 0.65) * max(5, font.pointSize()//3)) if effect=="Wavy (MS Paint)" else -int(math.sin((idx / n) * math.pi) * max(12, font.pointSize()))
+                painter.setPen(QPen(color))
+                painter.drawText(QPoint(x, pos.y()+y_off), ch)
+                x += fm.horizontalAdvance(ch)
+        else:
+            painter.setPen(QPen(color))
+            painter.drawText(pos, text)
 
 
 #program window
@@ -834,14 +1111,14 @@ class FunPadWindow(QMainWindow):
             self.layer_list.addItem(f"{eye} {self.canvas.layer_names[i]}")
         ui_row=len(self.canvas.layers)-1-self.canvas.active_layer_index
         self.layer_list.setCurrentRow(ui_row)
-        self.opacity_slider.setValue(int(self.canvas.layer_opacities[self.canvas.active_layer_index] * 100))
+        self.opacity_slider.setValue(int(self.canvas.layer_opacities[self.canvas.active_layer_index]*100))
         self.layer_list.blockSignals(False)
 
     def on_layer_selected(self, ui_row):
         if ui_row<0:
             return
         self.canvas.active_layer_index=len(self.canvas.layers)-1-ui_row
-        self.opacity_slider.setValue(int(self.canvas.layer_opacities[self.canvas.active_layer_index] * 100))
+        self.opacity_slider.setValue(int(self.canvas.layer_opacities[self.canvas.active_layer_index]*100))
 
     def add_new_layer(self):
         self.play_sfx("new layer.wav")
