@@ -6,12 +6,17 @@ import math
 import json
 
 from collections import deque
-from PyQt5.QtWidgets import QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QSlider, QLabel, QColorDialog, QFrame, QGridLayout, QListWidget, QMessageBox, QShortcut
-from PyQt5.QtGui import QImage, QPen, QPainter, QColor, QPolygonF, QPolygon, QPainterPath, QKeySequence
+from PyQt5.QtWidgets import (
+    QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
+    QPushButton, QSlider, QLabel, QColorDialog, QFrame, QGridLayout,
+    QListWidget, QMessageBox, QShortcut, QDialog, QLineEdit,
+    QFontComboBox, QSpinBox, QCheckBox, QDialogButtonBox, QFileDialog
+)
+from PyQt5.QtGui import QImage, QPen, QPainter, QColor, QPolygonF, QPolygon, QPainterPath, QKeySequence, QFont
 from PyQt5.QtCore import Qt, QPoint, QPointF, QRect, QUrl
 from PyQt5.QtMultimedia import QSoundEffect, QMediaPlayer, QMediaPlaylist, QMediaContent
 
-# PHASE 1: implementing multiple layers (bottom-to-top list of QImages)
+# PHASE 3: fixing ui and adding any additional tools
 # using the following references (will update as i work):
     # https://www.pythonguis.com/tutorials/pyqt6-bitmap-graphics/
     # https://www.geeksforgeeks.org/python/pyqt5-create-paint-application/
@@ -28,11 +33,57 @@ from PyQt5.QtMultimedia import QSoundEffect, QMediaPlayer, QMediaPlaylist, QMedi
     # https://doc.qt.io/qt-5/qmessagebox.html
     # https://doc.qt.io/qt-5/qshortcut.html
     # https://doc.qt.io/qt-5/qimage.html#save
+    # https://doc.qt.io/qt-5/qpainter.html#drawText
+    # https://doc.qt.io/qt-5/qfont.html
+    # https://doc.qt.io/qt-5/qfiledialog.html#getSaveFileName
+    # https://doc.qt.io/qt-5/qpainter.html#setClipPath
 
 
 
 
 
+
+
+
+class TextToolDialog(QDialog):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Add Text")
+        layout=QVBoxLayout(self)
+
+        layout.addWidget(QLabel("Enter Text:"))
+        self.text_input=QLineEdit()
+        self.text_input.setPlaceholderText("Type something...")
+        layout.addWidget(self.text_input)
+
+        row=QHBoxLayout()
+        self.font_box=QFontComboBox()
+        self.size_spin=QSpinBox()
+        self.size_spin.setRange(8, 144)
+        self.size_spin.setValue(24)
+        row.addWidget(self.font_box)
+        row.addWidget(QLabel("Size:"))
+        row.addWidget(self.size_spin)
+        layout.addLayout(row)
+
+        style_row=QHBoxLayout()
+        self.bold_chk=QCheckBox("Bold")
+        self.italic_chk=QCheckBox("Italic")
+        style_row.addWidget(self.bold_chk)
+        style_row.addWidget(self.italic_chk)
+        layout.addLayout(style_row)
+
+        buttons=QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    def get_text_data(self):
+        font=self.font_box.currentFont()
+        font.setPointSize(self.size_spin.value())
+        font.setBold(self.bold_chk.isChecked())
+        font.setItalic(self.italic_chk.isChecked())
+        return self.text_input.text(), font
 
 class CanvasWidget(QWidget):
     def __init__(self, width=800, height=600, on_color_picked=None):
@@ -70,10 +121,24 @@ class CanvasWidget(QWidget):
         self.undo_stack=[]
         self.redo_stack=[]
 
+        #curves
         self.curve_stage=0
         self.curve_start=QPoint()
         self.curve_end=QPoint()
         self.curve_control=QPoint()
+
+        #polygon
+        self.poly_points=[]
+
+        #lasso
+        self.lasso_points=[]
+        self.lasso_path=None
+        self.lasso_floating=None
+        self.lasso_offset=QPoint()
+        self.lasso_dragging=False
+        self.lasso_drag_start=QPoint()
+
+
 
     def set_active_layer_opacity(self, opacity_float):
         self.layer_opacities[self.active_layer_index]=opacity_float
@@ -187,6 +252,8 @@ class CanvasWidget(QWidget):
 
     #mouse event tracking 
     def mousePressEvent(self, event):
+        if self.current_tool!="lasso" and self.lasso_floating is not None:
+            self.commit_lasso()
         if event.button()!=Qt.LeftButton:
             return
         pos=event.pos()
@@ -196,6 +263,36 @@ class CanvasWidget(QWidget):
         if self.current_tool=="bucket":
             self.flood_fill(pos)
             return
+        if self.current_tool=="text":
+            dlg=TextToolDialog(self)
+            if dlg.exec_()==QDialog.Accepted:
+                text, font=dlg.get_text_data()
+                if text.strip():
+                    self.save_undo_state()
+                    painter=QPainter(self.layers[self.active_layer_index])
+                    painter.setPen(QPen(self.brush_color))
+                    painter.setFont(font)
+                    painter.drawText(pos, text)
+                    painter.end()
+                    self.update()
+            return
+        if self.current_tool=="polygon":
+            self.poly_points.append(pos)
+            self.current_point=pos
+            self.update()
+            return
+        if self.current_tool=="lasso":
+            if self.lasso_path is not None and self.lasso_path.translated(self.lasso_offset).contains(pos):
+                self.lasso_dragging=True
+                self.lasso_drag_start=pos
+            else:
+                self.commit_lasso()
+                self.save_undo_state()
+                self.lasso_points=[pos]
+                self.drawing=True
+            self.update()
+            return
+
         self.save_undo_state()
 
         if self.current_tool=="curve":
@@ -217,6 +314,22 @@ class CanvasWidget(QWidget):
             self.draw_freehand_step(pos)
 
     def mouseMoveEvent(self, event):
+        pos=event.pos()
+        if self.current_tool=="polygon" and self.poly_points:
+            self.current_point=pos
+            self.update()
+            return
+        if self.current_tool=="lasso":
+            if self.lasso_dragging:
+                self.lasso_offset+=(pos-self.lasso_drag_start)
+                self.lasso_drag_start=pos
+                self.update()
+                return
+            elif (event.buttons()&Qt.LeftButton) and self.drawing:
+                self.lasso_points.append(pos)
+                self.update()
+                return
+
         if not ((event.buttons() & Qt.LeftButton) and self.drawing):
             return
         self.current_point=event.pos()
@@ -226,26 +339,68 @@ class CanvasWidget(QWidget):
             self.update()
  
     def mouseReleaseEvent(self, event):
-        if event.button()==Qt.LeftButton and self.drawing:
+        if event.button()!=Qt.LeftButton:
+            return
+        if self.current_tool=="lasso":
+            if self.lasso_dragging:
+                self.lasso_dragging=False
+                self.update()
+                return
+            if self.drawing and len(self.lasso_points) >= 3:
+                path=QPainterPath(QPointF(self.lasso_points[0]))
+                for pt in self.lasso_points[1:]:
+                    path.lineTo(QPointF(pt))
+                path.closeSubpath()
+                self.lasso_path=path
+
+                active_img=self.layers[self.active_layer_index]
+                cutout=QImage(self.size(), QImage.Format_ARGB32)
+                cutout.fill(Qt.transparent)
+                p_cut=QPainter(cutout)
+                p_cut.setClipPath(path)
+                p_cut.drawImage(0, 0, active_img)
+                p_cut.end()
+
+                p_clear=QPainter(active_img)
+                p_clear.setClipPath(path)
+                p_clear.setCompositionMode(QPainter.CompositionMode_Clear)
+                p_clear.fillRect(self.rect(), Qt.transparent)
+                p_clear.end()
+
+                self.lasso_floating=cutout
+                self.lasso_offset=QPoint(0, 0)
+            self.drawing=False
+            self.update()
+            return
+
+        if self.drawing:
             if self.current_tool in ("line", "rect", "ellipse", "star", "round_rect", "triangle"):
                 painter=QPainter(self.layers[self.active_layer_index])
                 self.draw_shape(painter, self.start_point, event.pos())
                 painter.end()
             elif self.current_tool=="curve":
-              if self.curve_stage==1:
-                  self.curve_end=event.pos()
-                  self.curve_control=QPoint((self.curve_start.x()+self.curve_end.x())//2, (self.curve_start.y()+self.curve_end.y())//2)
-                  self.curve_stage=2
-              elif self.curve_stage==2:
-                  painter=QPainter(self.layers[self.active_layer_index])
-                  painter.setPen(QPen(self.brush_color, self.brush_size, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-                  path=QPainterPath(self.curve_start)
-                  path.quadTo(event.pos(), self.curve_end)
-                  painter.drawPath(path)
-                  painter.end()
-                  self.curve_stage=0
+                if self.curve_stage==1:
+                    self.curve_end=event.pos()
+                    self.curve_control=QPoint(
+                        (self.curve_start.x()+self.curve_end.x())//2,
+                        (self.curve_start.y()+self.curve_end.y())//2
+                    )
+                    self.curve_stage=2
+                elif self.curve_stage==2:
+                    painter=QPainter(self.layers[self.active_layer_index])
+                    painter.setPen(QPen(self.brush_color, self.brush_size, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+                    path=QPainterPath(self.curve_start)
+                    path.quadTo(event.pos(), self.curve_end)
+                    painter.drawPath(path)
+                    painter.end()
+                    self.curve_stage=0
             self.drawing=False
             self.update()
+
+    #polygon confirm shape 
+    def mouseDoubleClickEvent(self, event):
+        if event.button()==Qt.LeftButton and self.current_tool=="polygon":
+            self.finish_polygon()
 
     #compositing layers
     def paintEvent(self, event):
@@ -265,6 +420,18 @@ class CanvasWidget(QWidget):
             end=self.current_point if self.curve_stage==1 else self.curve_end
             path.quadTo(ctrl, end)
             canvas_painter.drawPath(path)
+
+        if self.lasso_floating is not None:
+            canvas_painter.drawImage(self.lasso_offset, self.lasso_floating)
+        if self.lasso_path is not None:
+            canvas_painter.setPen(QPen(Qt.darkBlue, 1, Qt.DashLine))
+            canvas_painter.drawPath(self.lasso_path.translated(self.lasso_offset))
+        elif self.current_tool=="lasso" and len(self.lasso_points) > 1:
+            canvas_painter.setPen(QPen(Qt.darkBlue, 1, Qt.DashLine))
+            canvas_painter.drawPolyline(QPolygon(self.lasso_points))
+        elif self.current_tool=="polygon" and self.poly_points:
+            canvas_painter.setPen(QPen(self.brush_color, self.brush_size, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            canvas_painter.drawPolyline(QPolygon(self.poly_points + [self.current_point]))
         canvas_painter.end()
 
     def save_undo_state(self):
@@ -350,6 +517,39 @@ class CanvasWidget(QWidget):
             self.update()
             return True
         return False
+    def commit_lasso(self):
+        if self.lasso_floating is not None:
+            painter=QPainter(self.layers[self.active_layer_index])
+            painter.drawImage(self.lasso_offset, self.lasso_floating)
+            painter.end()
+        self.lasso_points=[]
+        self.lasso_path=None
+        self.lasso_floating=None
+        self.lasso_offset=QPoint()
+        self.lasso_dragging=False
+        self.update()
+
+    def finish_polygon(self):
+        if len(self.poly_points) >= 3:
+            self.save_undo_state()
+            painter=QPainter(self.layers[self.active_layer_index])
+            painter.setPen(QPen(self.brush_color, self.brush_size, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            painter.drawPolygon(QPolygon(self.poly_points))
+            painter.end()
+        self.poly_points=[]
+        self.update()
+
+    def export_image(self, file_path):
+        composite=QImage(self.size(), QImage.Format_ARGB32)
+        composite.fill(Qt.white)
+        painter=QPainter(composite)
+        for layer, opacity, visible in zip(self.layers, self.layer_opacities, self.layer_visible):
+            if not visible:
+                continue
+            painter.setOpacity(opacity)
+            painter.drawImage(0, 0, layer)
+        painter.end()
+        return composite.save(file_path)
 
 
 #program window
@@ -415,12 +615,15 @@ class FunPadWindow(QMainWindow):
             ("eraser", "🧽", "Eraser", "eraser.wav"),
             ("bucket", "🪣", "Fill Bucket", "bucket.wav"),
             ("dropper", "💉", "Eyedropper", "dropper.wav"),
+            ("lasso", "✂", "Lasso Select", "lasso select.wav"),
+            ("text", "T", "Text Tool", "text.wav"),
             ("line", "╱", "Line", "line.wav"),
-            ("rect", "▭", "Rectangle", "shape.wav"),
-            ("ellipse", "◯", "Ellipse", "shape.wav"),
+            ("rect", "▭", "Rectangle", "rectangle.wav"),
+            ("ellipse", "◯", "Ellipse", "circle.wav"),
+            ("triangle", "△", "Triangle", "triangle.wav"),
             ("star", "★", "Star", "star.wav"),
             ("round_rect", "▢", "Rounded Rectangle", "shape.wav"),
-            ("triangle", "△", "Triangle", "shape.wav"),
+            ("polygon", "⬠", "Polygon", "polygon.wav"),
             ("curve", "〰", "Curve", "curve.wav"),
         ]
         for idx, (key, glyph, tooltip, sfx_name) in enumerate(tool_defs):
@@ -490,10 +693,15 @@ class FunPadWindow(QMainWindow):
         clear_btn=QPushButton("🗑 Clear Canvas")
         clear_btn.clicked.connect(self.confirm_clear_canvas)
         right_panel.addWidget(clear_btn)
-
+        export_btn=QPushButton("💾 Export Image")
+        export_btn.clicked.connect(self.export_artwork)
+        right_panel.addWidget(export_btn)
 
         self.canvas=CanvasWidget(800, 600, on_color_picked=self.update_color_button_style)
         self.update_color_button_style(self.canvas.brush_color)
+
+        QShortcut(QKeySequence("Return"), self, self.canvas.finish_polygon)
+        QShortcut(QKeySequence("Escape"), self, self.canvas.commit_lasso)
 
         workspace_layout.addLayout(tool_panel)
         workspace_layout.addWidget(self.canvas)
@@ -581,6 +789,8 @@ class FunPadWindow(QMainWindow):
     def select_tool(self, tool_key, sfx_filename):
         self.play_sfx(sfx_filename)
         self.canvas.current_tool=tool_key
+        self.canvas.commit_lasso()
+        self.canvas.poly_points=[]
         for key, btn in self.tool_buttons.items():
             active=(key==tool_key)
             btn.setChecked(active)
@@ -599,7 +809,7 @@ class FunPadWindow(QMainWindow):
         self.play_sfx("open menu.wav")
         color=QColorDialog.getColor(self.canvas.brush_color, self, "Select Brush Color")
         if color.isValid():
-            self.play_sfx("confirmation.wav")
+            self.play_sfx("confirm success.wav")
             self.canvas.brush_color=color
             self.update_color_button_style(color)
             if self.canvas.current_tool in ("eraser", "dropper"):
@@ -634,7 +844,7 @@ class FunPadWindow(QMainWindow):
         self.opacity_slider.setValue(int(self.canvas.layer_opacities[self.canvas.active_layer_index] * 100))
 
     def add_new_layer(self):
-        self.play_sfx("pop.wav")
+        self.play_sfx("new layer.wav")
         self.canvas.save_undo_state()
         self.canvas.add_layer()
         self.canvas.layer_names.append(f"Layer {len(self.canvas.layers)-1}")
@@ -644,7 +854,7 @@ class FunPadWindow(QMainWindow):
     def delete_active_layer(self):
         if len(self.canvas.layers)<=1 or self.canvas.active_layer_index==0:
             return 
-        self.play_sfx("eraser.wav")
+        self.play_sfx("delete layer.wav")
         self.canvas.save_undo_state()
         idx=self.canvas.active_layer_index
         self.canvas.layers.pop(idx)
@@ -684,8 +894,22 @@ class FunPadWindow(QMainWindow):
         else:
             self.play_sfx("close menu.wav")
 
+    def export_artwork(self):
+      self.canvas.commit_lasso()
+      self.play_sfx("open menu.wav")
+      file_path, _=QFileDialog.getSaveFileName(
+          self, "Export Artwork", os.path.join(self.base_dir, "funpad_art.png"),
+          "PNG Image (*.png);;JPEG Image (*.jpg *.jpeg)"
+      )
+      if file_path:
+          if self.canvas.export_image(file_path):
+              self.play_sfx("saved.wav")
+              QMessageBox.information(self, "Exported!", f"Saved artwork to:\n{file_path}")
+      else:
+          self.play_sfx("close menu.wav")
+
     def closeEvent(self, event):
-        self.play_sfx("open menu.wav")
+        self.play_sfx("confirm pending.wav")
         reply=QMessageBox.question(
             self, "Exit FunPad", "Save your drawing session before closing?",
             QMessageBox.Save | QMessageBox.Discard | QMessageBox.Cancel, QMessageBox.Save
