@@ -64,7 +64,8 @@ class CanvasWidget(QWidget):
         self.last_point=QPoint()
         self.current_point=QPoint()
         self.brush_color=QColor(Qt.black)
-        self.bruself.layer_names=["Background", "Layer 1"]
+        self.brush_size=4
+        self.layer_names=["Background", "Layer 1"]
         self.layer_visible=[True, True]
         self.undo_stack=[]
         self.redo_stack=[]
@@ -92,7 +93,9 @@ class CanvasWidget(QWidget):
             return
         composite=QImage(self.size(), QImage.Format_ARGB32)
         painter=QPainter(composite)
-        for layer, opacity in zip(self.layers, self.layer_opacities):
+        for layer, opacity, visible in zip(self.layers, self.layer_opacities, self.layer_visible):
+            if not visible:
+                continue
             painter.setOpacity(opacity)
             painter.drawImage(0, 0, layer)
         painter.end()
@@ -135,9 +138,9 @@ class CanvasWidget(QWidget):
             painter.setPen(pen)
             painter.drawLine(self.last_point, pos)
         elif self.current_tool=="pencil":
-            pen=QPen(self.brush_color, self.brush_size, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
-            painter.setPen(pen)
-            painter.drawLine(self.last_point, pos)
+          pen=QPen(self.brush_color, max(1, self.brush_size//2), Qt.SolidLine, Qt.SquareCap, Qt.MiterJoin)
+          painter.setPen(pen)
+          painter.drawLine(self.last_point, pos)
         elif self.current_tool=="spray":
             painter.setPen(QPen(self.brush_color, 2))
             radius=max(6, self.brush_size*2)
@@ -174,6 +177,13 @@ class CanvasWidget(QWidget):
                 scale=1.0 if i%2==0 else 0.4
                 points.append(QPointF(cx+rx*scale*math.cos(angle), cy+ry*scale*math.sin(angle)))
             painter.drawPolygon(QPolygonF(points))
+        elif self.current_tool=="round_rect":
+          painter.drawRoundedRect(rect, 15, 15)
+        elif self.current_tool=="triangle":
+          top=QPoint(rect.center().x(), rect.top())
+          bl=QPoint(rect.left(), rect.bottom())
+          br=QPoint(rect.right(), rect.bottom())
+          painter.drawPolygon(QPolygon([top, bl, br]))
 
     #mouse event tracking 
     def mousePressEvent(self, event):
@@ -186,6 +196,18 @@ class CanvasWidget(QWidget):
         if self.current_tool=="bucket":
             self.flood_fill(pos)
             return
+        self.save_undo_state()
+
+        if self.current_tool=="curve":
+          if self.curve_stage==0:
+              self.curve_start=pos
+              self.curve_end=pos
+              self.curve_control=pos
+              self.curve_stage=1
+          elif self.curve_stage==2:
+              self.curve_control=pos
+          self.drawing=True
+          return
 
         self.drawing=True
         self.start_point=pos
@@ -205,22 +227,44 @@ class CanvasWidget(QWidget):
  
     def mouseReleaseEvent(self, event):
         if event.button()==Qt.LeftButton and self.drawing:
-            if self.current_tool in ("line", "rect", "ellipse", "star"):
+            if self.current_tool in ("line", "rect", "ellipse", "star", "round_rect", "triangle"):
                 painter=QPainter(self.layers[self.active_layer_index])
                 self.draw_shape(painter, self.start_point, event.pos())
                 painter.end()
+            elif self.current_tool=="curve":
+              if self.curve_stage==1:
+                  self.curve_end=event.pos()
+                  self.curve_control=QPoint((self.curve_start.x()+self.curve_end.x())//2, (self.curve_start.y()+self.curve_end.y())//2)
+                  self.curve_stage=2
+              elif self.curve_stage==2:
+                  painter=QPainter(self.layers[self.active_layer_index])
+                  painter.setPen(QPen(self.brush_color, self.brush_size, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+                  path=QPainterPath(self.curve_start)
+                  path.quadTo(event.pos(), self.curve_end)
+                  painter.drawPath(path)
+                  painter.end()
+                  self.curve_stage=0
             self.drawing=False
             self.update()
 
     #compositing layers
     def paintEvent(self, event):
         canvas_painter=QPainter(self)
-        for layer, opacity in zip(self.layers, self.layer_opacities):
+        for layer, opacity, visible in zip(self.layers, self.layer_opacities, self.layer_visible):
+            if not visible:
+                continue
             canvas_painter.setOpacity(opacity)
             canvas_painter.drawImage(self.rect(), layer, layer.rect())
         canvas_painter.setOpacity(1.0)
-        if self.drawing and self.current_tool in ("line", "rect", "ellipse", "star"):
+        if self.drawing and self.current_tool in ("line", "rect", "ellipse", "star", "round_rect", "triangle"):
             self.draw_shape(canvas_painter, self.start_point, self. current_point)
+        elif self.current_tool=="curve" and self.curve_stage > 0:
+            canvas_painter.setPen(QPen(self.brush_color, self.brush_size, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            path=QPainterPath(self.curve_start)
+            ctrl=self.current_point if self.curve_stage==2 else self.curve_control
+            end=self.current_point if self.curve_stage==1 else self.curve_end
+            path.quadTo(ctrl, end)
+            canvas_painter.drawPath(path)
         canvas_painter.end()
 
     def save_undo_state(self):
@@ -302,7 +346,7 @@ class CanvasWidget(QWidget):
             self.layer_opacities=loaded_opacities
             self.layer_names=loaded_names
             self.layer_visible=loaded_vis
-            self.active_layer_index=min(data.get("active", 1), len(self.layers) - 1)
+            self.active_layer_index=min(data.get("active", 1), len(self.layers)-1)
             self.update()
             return True
         return False
@@ -375,6 +419,9 @@ class FunPadWindow(QMainWindow):
             ("rect", "▭", "Rectangle", "shape.wav"),
             ("ellipse", "◯", "Ellipse", "shape.wav"),
             ("star", "★", "Star", "star.wav"),
+            ("round_rect", "▢", "Rounded Rectangle", "shape.wav"),
+            ("triangle", "△", "Triangle", "shape.wav"),
+            ("curve", "〰", "Curve", "curve.wav"),
         ]
         for idx, (key, glyph, tooltip, sfx_name) in enumerate(tool_defs):
             btn=QPushButton(glyph)
@@ -409,11 +456,48 @@ class FunPadWindow(QMainWindow):
         tool_panel.addWidget(self.opacity_slider)
         tool_panel.addStretch()
 
+        right_panel=QVBoxLayout()
+        history_row=QHBoxLayout()
+        undo_btn=QPushButton("↩ Undo")
+        undo_btn.clicked.connect(self.handle_undo)
+        redo_btn=QPushButton("↪ Redo")
+        redo_btn.clicked.connect(self.handle_redo)
+        history_row.addWidget(undo_btn)
+        history_row.addWidget(redo_btn)
+        right_panel.addLayout(history_row)
+
+        QShortcut(QKeySequence("Ctrl+Z"), self, self.handle_undo)
+        QShortcut(QKeySequence("Ctrl+Y"), self, self.handle_redo)
+
+        right_panel.addWidget(QLabel("Layers (Top to Bottom):"))
+        self.layer_list=QListWidget()
+        self.layer_list.setFixedWidth(160)
+        self.layer_list.currentRowChanged.connect(self.on_layer_selected)
+        right_panel.addWidget(self.layer_list)
+
+        layer_btns=QHBoxLayout()
+        add_layer_btn=QPushButton("+ Layer")
+        add_layer_btn.clicked.connect(self.add_new_layer)
+        del_layer_btn=QPushButton("- Del")
+        del_layer_btn.clicked.connect(self.delete_active_layer)
+        vis_layer_btn=QPushButton("👁 Hide/Show")
+        vis_layer_btn.clicked.connect(self.toggle_layer_visibility)
+        layer_btns.addWidget(add_layer_btn)
+        layer_btns.addWidget(del_layer_btn)
+        layer_btns.addWidget(vis_layer_btn)
+        right_panel.addLayout(layer_btns)
+
+        clear_btn=QPushButton("🗑 Clear Canvas")
+        clear_btn.clicked.connect(self.confirm_clear_canvas)
+        right_panel.addWidget(clear_btn)
+
+
         self.canvas=CanvasWidget(800, 600, on_color_picked=self.update_color_button_style)
         self.update_color_button_style(self.canvas.brush_color)
 
         workspace_layout.addLayout(tool_panel)
         workspace_layout.addWidget(self.canvas)
+        workspace_layout.addLayout(right_panel)
         main_layout.addLayout(workspace_layout)
 
         central_widget.setLayout(main_layout)
@@ -421,6 +505,8 @@ class FunPadWindow(QMainWindow):
 
         self.select_tool("brush", "paint.wav")
         self.init_background_music()
+        self.canvas.load_session(os.path.join(self.base_dir, "autosave"))
+        self.refresh_layer_list()
     
 
     def load_sfx_bank(self):
@@ -504,7 +590,7 @@ class FunPadWindow(QMainWindow):
             )
 
     def update_color_button_style(self, color):
-        text_color="white" if color.lightness() < 128 else "black"
+        text_color="white" if color.lightness()<128 else "black"
         self.color_btn.setStyleSheet(
             f"background-color: {color.name()}; color: {text_color}; padding: 6px; font-weight: bold;"
         )
@@ -527,7 +613,91 @@ class FunPadWindow(QMainWindow):
 
     def change_layer_opacity(self, value):
         self.opacity_label.setText(f"Layer Opacity: {value}%")
-        self.canvas.set_active_layer_opacity(value / 100.0)
+        self.canvas.set_active_layer_opacity(value/100.0)
+
+    def refresh_layer_list(self):
+        self.layer_list.blockSignals(True)
+        self.layer_list.clear()
+        # Show top layer at top of list
+        for i in range(len(self.canvas.layers)-1, -1, -1):
+            eye="👁" if self.canvas.layer_visible[i] else "🚫"
+            self.layer_list.addItem(f"{eye} {self.canvas.layer_names[i]}")
+        ui_row=len(self.canvas.layers)-1-self.canvas.active_layer_index
+        self.layer_list.setCurrentRow(ui_row)
+        self.opacity_slider.setValue(int(self.canvas.layer_opacities[self.canvas.active_layer_index] * 100))
+        self.layer_list.blockSignals(False)
+
+    def on_layer_selected(self, ui_row):
+        if ui_row<0:
+            return
+        self.canvas.active_layer_index=len(self.canvas.layers)-1-ui_row
+        self.opacity_slider.setValue(int(self.canvas.layer_opacities[self.canvas.active_layer_index] * 100))
+
+    def add_new_layer(self):
+        self.play_sfx("pop.wav")
+        self.canvas.save_undo_state()
+        self.canvas.add_layer()
+        self.canvas.layer_names.append(f"Layer {len(self.canvas.layers)-1}")
+        self.canvas.layer_visible.append(True)
+        self.refresh_layer_list()
+
+    def delete_active_layer(self):
+        if len(self.canvas.layers)<=1 or self.canvas.active_layer_index==0:
+            return 
+        self.play_sfx("eraser.wav")
+        self.canvas.save_undo_state()
+        idx=self.canvas.active_layer_index
+        self.canvas.layers.pop(idx)
+        self.canvas.layer_opacities.pop(idx)
+        self.canvas.layer_names.pop(idx)
+        self.canvas.layer_visible.pop(idx)
+        self.canvas.active_layer_index=max(0, idx-1)
+        self.canvas.update()
+        self.refresh_layer_list()
+
+    def toggle_layer_visibility(self):
+        self.play_sfx("pop.wav")
+        idx=self.canvas.active_layer_index
+        self.canvas.layer_visible[idx]=not self.canvas.layer_visible[idx]
+        self.canvas.update()
+        self.refresh_layer_list()
+
+    def handle_undo(self):
+        if self.canvas.undo():
+            self.play_sfx("undo.wav")
+            self.refresh_layer_list()
+
+    def handle_redo(self):
+        if self.canvas.redo():
+            self.play_sfx("redo.wav")
+            self.refresh_layer_list()
+
+    def confirm_clear_canvas(self):
+        self.play_sfx("open menu.wav")
+        reply=QMessageBox.question(
+            self, "Clear Canvas", "Clear all layers? This can be undone with Undo.",
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.No
+        )
+        if reply==QMessageBox.Yes:
+            self.play_sfx("eraser.wav")
+            self.canvas.clear_all_layers()
+        else:
+            self.play_sfx("close menu.wav")
+
+    def closeEvent(self, event):
+        self.play_sfx("open menu.wav")
+        reply=QMessageBox.question(
+            self, "Exit FunPad", "Save your drawing session before closing?",
+            QMessageBox.Save | QMessageBox.Discard | QMessageBox.Cancel, QMessageBox.Save
+        )
+        if reply==QMessageBox.Save:
+            self.canvas.save_session(os.path.join(self.base_dir, "autosave"))
+            event.accept()
+        elif reply==QMessageBox.Discard:
+            event.accept()
+        else:
+            self.play_sfx("close menu.wav")
+            event.ignore()
 
 
 if __name__=="__main__":
