@@ -1267,6 +1267,8 @@ class FunPadWindow(QMainWindow):
         self.setWindowTitle("FunPad!")
         self.base_dir=os.path.dirname(os.path.abspath(__file__))
 
+        self.sfx_volume=0.55
+        self.sfx_muted=False
         self.sfx_bank={}
         self.load_sfx_bank()
 
@@ -1307,8 +1309,22 @@ class FunPadWindow(QMainWindow):
         self.bgm_slider.setValue(35)
         self.bgm_slider.setFixedWidth(90)
         self.bgm_slider.valueChanged.connect(self.music_player.setVolume)
-        music_bar.addWidget(QLabel("Vol:"))
+        music_bar.addWidget(QLabel("BGM:"))
         music_bar.addWidget(self.bgm_slider)
+
+        self.sfx_mute_btn=QPushButton("🔊")
+        self.sfx_mute_btn.setToolTip("Mute/Unmute SFX")
+        self.sfx_mute_btn.clicked.connect(self.toggle_sfx_mute)
+        music_bar.addWidget(self.sfx_mute_btn)
+
+        self.sfx_slider=QSlider(Qt.Horizontal)
+        self.sfx_slider.setRange(0, 100)
+        self.sfx_slider.setValue(55)
+        self.sfx_slider.setFixedWidth(80)
+        self.sfx_slider.valueChanged.connect(self.change_sfx_volume)
+        music_bar.addWidget(QLabel("SFX:"))
+        music_bar.addWidget(self.sfx_slider)
+
         main_layout.addLayout(music_bar)
 
         workspace_layout=QHBoxLayout()
@@ -1496,9 +1512,22 @@ class FunPadWindow(QMainWindow):
             self.sfx_bank[os.path.basename(wav_path)]=effect
 
     def play_sfx(self, filename):
+        if self.sfx_muted:
+            return
         effect=self.sfx_bank.get(filename)
         if effect and effect.source().isValid():
             effect.play()
+
+    def change_sfx_volume(self, value):
+        self.sfx_volume=value/100.0
+        for effect in self.sfx_bank.values():
+            effect.setVolume(self.sfx_volume)
+
+    def toggle_sfx_mute(self):
+        self.sfx_muted=not self.sfx_muted
+        self.sfx_mute_btn.setText("🔇" if self.sfx_muted else "🔊")
+        if not self.sfx_muted:
+            self.play_sfx("pop.wav")
 
     def init_background_music(self):
         music_folder=os.path.join(self.base_dir, "sound", "music")
