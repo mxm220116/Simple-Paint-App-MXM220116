@@ -931,6 +931,7 @@ class FunPadWindow(QMainWindow):
             ("bucket", "🪣", "Fill Bucket", "bucket.wav"),
             ("dropper", "💉", "Eyedropper", "dropper.wav"),
             ("lasso", "✂", "Lasso Select", "lasso select.wav"),
+            ("move", "✥", "Move Selection / Layer", "pop.wav"),
             ("text", "T", "Text Tool", "text.wav"),
             ("line", "╱", "Line", "line.wav"),
             ("rect", "▭", "Rectangle", "rectangle.wav"),
@@ -940,6 +941,7 @@ class FunPadWindow(QMainWindow):
             ("round_rect", "▢", "Rounded Rectangle", "shape.wav"),
             ("polygon", "⬠", "Polygon", "polygon.wav"),
             ("curve", "〰", "Curve", "curve.wav"),
+            
         ]
         for idx, (key, glyph, tooltip, sfx_name) in enumerate(tool_defs):
             btn=QPushButton(glyph)
@@ -947,7 +949,7 @@ class FunPadWindow(QMainWindow):
             btn.setCheckable(True)
             btn.clicked.connect(lambda checked, k=key, s=sfx_name: self.select_tool(k, s))
             self.tool_buttons[key]=btn
-            tool_grid.addWidget(btn, idx//2, idx%2)
+            tool_grid.addWidget(btn, idx//3, idx%3)
         tool_panel.addLayout(tool_grid)
         
         self.color_btn=QPushButton("Brush Color")
@@ -984,10 +986,23 @@ class FunPadWindow(QMainWindow):
         history_row.addWidget(redo_btn)
         right_panel.addLayout(history_row)
 
+        clip_row=QHBoxLayout()
+        copy_btn=QPushButton("📋 Copy")
+        copy_btn.clicked.connect(self.handle_copy)
+        paste_btn=QPushButton("📥 Paste")
+        paste_btn.clicked.connect(self.handle_paste)
+        clip_row.addWidget(copy_btn)
+        clip_row.addWidget(paste_btn)
+        right_panel.addLayout(clip_row)
+
         QShortcut(QKeySequence("Ctrl+Z"), self, self.handle_undo)
         QShortcut(QKeySequence("Ctrl+Y"), self, self.handle_redo)
+        QShortcut(QKeySequence("Ctrl+C"), self, self.handle_copy)
+        QShortcut(QKeySequence("Ctrl+V"), self, self.handle_paste)
+
 
         right_panel.addWidget(QLabel("Layers (Top to Bottom):"))
+
         self.layer_list=QListWidget()
         self.layer_list.setFixedWidth(160)
         self.layer_list.currentRowChanged.connect(self.on_layer_selected)
@@ -1008,9 +1023,10 @@ class FunPadWindow(QMainWindow):
         clear_btn=QPushButton("🗑 Clear Canvas")
         clear_btn.clicked.connect(self.confirm_clear_canvas)
         right_panel.addWidget(clear_btn)
+        import_btn=QPushButton("🖼 Import Image")
+        import_btn.clicked.connect(self.import_artwork)
+        right_panel.addWidget(import_btn)
         export_btn=QPushButton("💾 Export Image")
-        export_btn.clicked.connect(self.export_artwork)
-        right_panel.addWidget(export_btn)
 
         self.canvas=CanvasWidget(800, 600, on_color_picked=self.update_color_button_style)
         self.update_color_button_style(self.canvas.brush_color)
@@ -1206,6 +1222,27 @@ class FunPadWindow(QMainWindow):
         if reply==QMessageBox.Yes:
             self.play_sfx("eraser.wav")
             self.canvas.clear_all_layers()
+        else:
+            self.play_sfx("close menu.wav")
+
+    def handle_copy(self):
+        if self.canvas.copy_selection_to_clipboard():
+            self.play_sfx("copy.wav")
+
+    def handle_paste(self):
+        if self.canvas.paste_from_clipboard():
+            self.play_sfx("paste.wav")
+
+    def import_artwork(self):
+        self.play_sfx("open menu.wav")
+        file_path, _=QFileDialog.getOpenFileName(
+            self, "Import Image as Layer", self.base_dir,
+            "Images (*.png *.jpg *.jpeg *.bmp)"
+        )
+        if file_path:
+            if self.canvas.import_image_as_layer(file_path):
+                self.play_sfx("confirm success.wav")
+                self.refresh_layer_list()
         else:
             self.play_sfx("close menu.wav")
 
