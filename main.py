@@ -321,6 +321,9 @@ class CanvasWidget(QWidget):
         self.last_point=QPoint()
         self.current_point=QPoint()
         self.brush_color=QColor(Qt.black)
+        self.secondary_color=QColor(Qt.white)
+        self.active_draw_color=self.brush_color
+        self.brush_size=4
         self.brush_size=4
         self.layer_names=["Background", "Layer 1"]
         self.layer_visible=[True, True]
@@ -374,7 +377,7 @@ class CanvasWidget(QWidget):
         painter.end()
 
         picked=QColor(composite.pixel(pos))
-        self.brush_color=picked
+        self.active_draw_color=picked
         if self.on_color_picked:
             self.on_color_picked(picked)
 
@@ -383,7 +386,7 @@ class CanvasWidget(QWidget):
             return
         img=self.layers[self.active_layer_index]
         target_rgba=img.pixel(start_pos)
-        replacement_rgba=self.brush_color.rgba()
+        replacement_rgba=self.active_draw_color.rgba()
         if target_rgba==replacement_rgba:
             return
 
@@ -411,19 +414,19 @@ class CanvasWidget(QWidget):
             painter.setPen(pen)
             painter.drawLine(self.last_point, pos)
         elif self.current_tool=="pencil":
-          pen=QPen(self.brush_color, max(1, self.brush_size//2), Qt.SolidLine, Qt.SquareCap, Qt.MiterJoin)
+          pen=QPen(self.active_draw_color, max(1, self.brush_size//2), Qt.SolidLine, Qt.SquareCap, Qt.MiterJoin)
           painter.setPen(pen)
           painter.drawLine(self.last_point, pos)
         elif self.current_tool=="spray":
-            painter.setPen(QPen(self.brush_color, 2))
+            painter.setPen(QPen(self.active_draw_color, 2))
             radius=max(6, self.brush_size*2)
             for _ in range(radius*2):
                 dx=random.randint(-radius, radius)
                 dy=random.randint(-radius, radius)
                 if dx*dx+dy*dy<=radius*radius:
                     painter.drawPoint(pos.x()+dx, pos.y()+dy)
-        else:  # standard brush
-            pen=QPen(self.brush_color, self.brush_size, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
+        else:
+            pen=QPen(self.active_draw_color, self.brush_size, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
             painter.setPen(pen)
             painter.drawLine(self.last_point, pos)
 
@@ -432,7 +435,7 @@ class CanvasWidget(QWidget):
         self.update()
 
     def draw_shape(self, painter, p1, p2):
-        pen=QPen(self.brush_color, self.brush_size, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
+        pen=QPen(self.active_draw_color, self.brush_size, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
         painter.setPen(pen)
         rect=QRect(p1, p2).normalized()
         if self.current_tool=="line":
@@ -462,10 +465,13 @@ class CanvasWidget(QWidget):
     def mousePressEvent(self, event):
         if self.current_tool not in ("lasso", "move") and self.lasso_floating is not None: 
             self.commit_lasso()
-        if event.button()!=Qt.LeftButton:
+        if event.button() not in (Qt.LeftButton, Qt.RightButton):
             return
         
+        is_right=(event.button()==Qt.RightButton)
+        self.active_draw_color=self.secondary_color if is_right else self.brush_color
         pos=event.pos()
+
         if self.current_tool=="move":
           if self.lasso_floating is not None:
               self.lasso_dragging=True
@@ -479,13 +485,13 @@ class CanvasWidget(QWidget):
           return
 
         if self.current_tool=="dropper":
-            self.pick_color_at(pos)
+            self.pick_color_at(pos, use_secondary=is_right)
             return
         if self.current_tool=="bucket":
             self.flood_fill(pos)
             return
         if self.current_tool=="text":
-            dlg=TextToolDialog(self.brush_color, self)
+            dlg=TextToolDialog(self.active_draw_color, self)
             if dlg.exec_()==QDialog.Accepted:
                 text, font, color, effect=dlg.get_text_data()
                 if text.strip():
@@ -554,12 +560,12 @@ class CanvasWidget(QWidget):
                 self.lasso_drag_start=pos
                 self.update()
                 return
-            elif (event.buttons()&Qt.LeftButton) and self.drawing:
+            elif (event.buttons()&(Qt.LeftButton | Qt.RightButton)) and self.drawing:
                 self.lasso_points.append(pos)
                 self.update()
                 return
 
-        if not ((event.buttons() & Qt.LeftButton) and self.drawing):
+        if not ((event.buttons()&(Qt.LeftButton | Qt.RightButton)) and self.drawing):
             return
         self.current_point=event.pos()
         if self.current_tool in ("pencil", "brush", "spray", "eraser"):
@@ -568,7 +574,7 @@ class CanvasWidget(QWidget):
             self.update()
  
     def mouseReleaseEvent(self, event):
-        if event.button()!=Qt.LeftButton:
+        if event.button() not in (Qt.LeftButton, Qt.RightButton):
             return
         if self.current_tool=="move":
           if self.lasso_dragging:
@@ -632,7 +638,7 @@ class CanvasWidget(QWidget):
                     self.curve_stage=2
                 elif self.curve_stage==2:
                     painter=QPainter(self.layers[self.active_layer_index])
-                    painter.setPen(QPen(self.brush_color, self.brush_size, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+                    painter.setPen(QPen(self.active_draw_color, self.brush_size, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
                     path=QPainterPath(self.curve_start)
                     path.quadTo(event.pos(), self.curve_end)
                     painter.drawPath(path)
@@ -660,7 +666,7 @@ class CanvasWidget(QWidget):
         if self.drawing and self.current_tool in ("line", "rect", "ellipse", "star", "round_rect", "triangle"):
             self.draw_shape(canvas_painter, self.start_point, self. current_point)
         elif self.current_tool=="curve" and self.curve_stage>0:
-            canvas_painter.setPen(QPen(self.brush_color, self.brush_size, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            canvas_painter.setPen(QPen(self.active_draw_color, self.brush_size, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
             path=QPainterPath(self.curve_start)
             ctrl=self.current_point if self.curve_stage==2 else self.curve_control
             end=self.current_point if self.curve_stage==1 else self.curve_end
@@ -676,7 +682,7 @@ class CanvasWidget(QWidget):
             canvas_painter.setPen(QPen(Qt.darkBlue, 1, Qt.DashLine))
             canvas_painter.drawPolyline(QPolygon(self.lasso_points))
         elif self.current_tool=="polygon" and self.poly_points:
-            canvas_painter.setPen(QPen(self.brush_color, self.brush_size, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            canvas_painter.setPen(QPen(self.active_draw_color, self.brush_size, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
             canvas_painter.drawPolyline(QPolygon(self.poly_points+[self.current_point]))
         canvas_painter.end()
 
@@ -779,7 +785,7 @@ class CanvasWidget(QWidget):
         if len(self.poly_points)>=3:
             self.save_undo_state()
             painter=QPainter(self.layers[self.active_layer_index])
-            painter.setPen(QPen(self.brush_color, self.brush_size, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            painter.setPen(QPen(self.active_draw_color, self.brush_size, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
             painter.drawPolygon(QPolygon(self.poly_points))
             painter.end()
         self.poly_points=[]
@@ -952,9 +958,25 @@ class FunPadWindow(QMainWindow):
             tool_grid.addWidget(btn, idx//3, idx%3)
         tool_panel.addLayout(tool_grid)
         
-        self.color_btn=QPushButton("Brush Color")
-        self.color_btn.clicked.connect(self.choose_color)
-        tool_panel.addWidget(self.color_btn)
+        color_box=QHBoxLayout()
+        self.primary_color_btn=QPushButton("1° Color")
+        self.primary_color_btn.setToolTip("Primary Color (Left-Click)")
+        self.primary_color_btn.clicked.connect(lambda: self.choose_color(secondary=False))
+
+        self.secondary_color_btn=QPushButton("2° Color")
+        self.secondary_color_btn.setToolTip("Secondary Color (Right-Click)")
+        self.secondary_color_btn.clicked.connect(lambda: self.choose_color(secondary=True))
+
+        swap_btn=QPushButton("⇄")
+        swap_btn.setToolTip("Swap Colors (X)")
+        swap_btn.setFixedWidth(30)
+        swap_btn.clicked.connect(self.swap_colors)
+
+        color_box.addWidget(self.primary_color_btn)
+        color_box.addWidget(self.secondary_color_btn)
+        color_box.addWidget(swap_btn)
+        tool_panel.addLayout(color_box)
+        QShortcut(QKeySequence("X"), self, self.swap_colors)
 
         #not used anymore? maybe some? still need to debug
         #self.setCentralWidget(self.canvas)
@@ -1130,23 +1152,34 @@ class FunPadWindow(QMainWindow):
                 if active else "padding: 5px;"
             )
 
-    def update_color_button_style(self, color):
-        text_color="white" if color.lightness()<128 else "black"
-        self.color_btn.setStyleSheet(
-            f"background-color: {color.name()}; color: {text_color}; padding: 6px; font-weight: bold;"
-        )
+    def update_color_button_style(self, _color=None):
+        for btn, col in [(self.primary_color_btn, self.canvas.brush_color), (self.secondary_color_btn, self.canvas.secondary_color)]:
+            text_color="white" if col.lightness()<128 else "black"
+            btn.setStyleSheet(
+                f"background-color: {col.name()}; color: {text_color}; padding: 6px; font-weight: bold;"
+            )
 
-    def choose_color(self):
+    def choose_color(self, secondary=False):
         self.play_sfx("open menu.wav")
-        color=QColorDialog.getColor(self.canvas.brush_color, self, "Select Brush Color")
+        current=self.canvas.secondary_color if secondary else self.canvas.brush_color
+        title="Select Secondary Color (Right-Click)" if secondary else "Select Primary Color (Left-Click)"
+        color=QColorDialog.getColor(current, self, title)
         if color.isValid():
             self.play_sfx("confirm success.wav")
-            self.canvas.brush_color=color
+            if secondary:
+                self.canvas.secondary_color=color
+            else:
+                self.canvas.brush_color=color
             self.update_color_button_style(color)
             if self.canvas.current_tool in ("eraser", "dropper"):
                 self.select_tool("brush", "paint.wav")
         else:
             self.play_sfx("close menu.wav")
+
+    def swap_colors(self):
+        self.play_sfx("pop.wav")
+        self.canvas.brush_color, self.canvas.secondary_color=self.canvas.secondary_color, self.canvas.brush_color
+        self.update_color_button_style()
 
     def change_brush_size(self, value):
         self.canvas.brush_size=value
@@ -1159,7 +1192,6 @@ class FunPadWindow(QMainWindow):
     def refresh_layer_list(self):
         self.layer_list.blockSignals(True)
         self.layer_list.clear()
-        # Show top layer at top of list
         for i in range(len(self.canvas.layers)-1, -1, -1):
             eye="👁" if self.canvas.layer_visible[i] else "🚫"
             self.layer_list.addItem(f"{eye} {self.canvas.layer_names[i]}")
