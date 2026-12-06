@@ -67,6 +67,7 @@ from PyQt5.QtMultimedia import QSoundEffect, QMediaPlayer, QMediaPlaylist, QMedi
     # https://doc.qt.io/qt-5/stylesheet-syntax.html
     # https://doc.qt.io/qt-5/qobject.html#setObjectName
     # https://doc.qt.io/qt-5/qwidget.html#resizeEvent
+    # https://doc.qt.io/qt-5/qt.html#WidgetAttribute-enum
 
 
 THEMES={
@@ -112,8 +113,10 @@ def create_aero_icon(kind, accent="#0077b6"):
         p.setBrush(QColor("#ff8fab"))
         p.drawRoundedRect(8, 11, 12, 7, 2, 2)
     elif kind=="bucket":
-        p.drawRect(9, 11, 8, 9)
-        p.drawArc(9, 7, 8, 8, 0, 180*16)
+        p.drawPolygon(QPolygon([QPoint(9, 13), QPoint(14, 8), QPoint(19, 13), QPoint(14, 18)]))
+        p.drawArc(10, 6, 8, 7, 0, 180*16)
+        p.setBrush(QColor(accent))
+        p.drawEllipse(18, 16, 4, 5)
     elif kind=="dropper":
         p.drawLine(9, 19, 17, 11)
         p.drawEllipse(16, 8, 4, 4)
@@ -123,6 +126,10 @@ def create_aero_icon(kind, accent="#0077b6"):
     elif kind=="move":
         p.drawLine(14, 6, 14, 22)
         p.drawLine(6, 14, 22, 14)
+        p.drawPolyline(QPolygon([QPoint(11, 9), QPoint(14, 6), QPoint(17, 9)]))
+        p.drawPolyline(QPolygon([QPoint(11, 19), QPoint(14, 22), QPoint(17, 19)]))
+        p.drawPolyline(QPolygon([QPoint(9, 11), QPoint(6, 14), QPoint(9, 17)]))
+        p.drawPolyline(QPolygon([QPoint(19, 11), QPoint(22, 14), QPoint(19, 17)]))
     elif kind=="text":
         p.setFont(QFont("Trebuchet MS", 13, QFont.Bold))
         p.drawText(QRect(2, 2, 24, 24), Qt.AlignCenter, "T")
@@ -290,9 +297,8 @@ class AeroAquariumOverlay(QWidget):
         super().__init__(parent)
         self.on_bubble_pop=on_bubble_pop
         self.setAttribute(Qt.WA_NoSystemBackground)
-        self.setMouseTracking(True)
-        self.mouse_pos=QPoint(-100, -100)
-        self.bubbles=[self._new_bubble(random.randint(50, 700)) for _ in range(14)]
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.bubbles=[self._new_bubble(random.randint(50, 600), i%2==0) for i in range(14)]
         self.fish=[
             {"x": 120.0, "y": 54.0, "vx": 1.3, "c1": "#ff9e00", "c2": "#ff5400", "size": 16},
             {"x": 680.0, "y": 58.0, "vx": -1.1, "c1": "#00f5d4", "c2": "#00bbf9", "size": 14},
@@ -302,24 +308,33 @@ class AeroAquariumOverlay(QWidget):
         self.timer.timeout.connect(self.tick)
         self.timer.start(35)
 
-    def _new_bubble(self, start_y=None):
-        w, h=max(800, self.width()), max(700, self.height())
-        side_x=random.choice([random.randint(6, 28), random.randint(w-30, w-8)])
-        return {"x": float(side_x), "y": float(start_y if start_y is not None else h-10),
-                "r": random.randint(5, 11), "vy": random.uniform(0.7, 1.6), "phase": random.uniform(0, 6.28)}
+    def _new_bubble(self, start_y=None, left_side=None):
+        w, h=max(200, self.width()), max(200, self.height())
+        if left_side is None:
+            left_side=random.choice([True, False])
+        margin=random.randint(8, 26)
+        return {
+            "left": left_side,
+            "margin": margin,
+            "x": float(margin if left_side else w-margin),
+            "y": float(start_y if start_y is not None else h-10),
+            "r": random.randint(5, 11),
+            "vy": random.uniform(0.7, 1.6),
+            "phase": random.uniform(0, 6.28),
+        }
 
     def tick(self):
-        w, h=max(800, self.width()), max(700, self.height())
+        w, h=max(200, self.width()), max(200, self.height())
         for b in self.bubbles:
             b["y"]-=b["vy"]
             b["phase"]+=0.08
-            b["x"]+=math.sin(b["phase"])*0.35
+            base_x=b["margin"] if b["left"] else (w-b["margin"])
+            b["x"]=base_x+math.sin(b["phase"])*4.0
             if b["y"]<42:
-                b.update(self._new_bubble(h-8))
+                b.update(self._new_bubble(h-8, b["left"]))
         self.fish[2]["y"]=float(h-16)
         for f in self.fish:
-            dist=math.hypot(self.mouse_pos.x()-f["x"], self.mouse_pos.y()-f["y"])
-            f["x"]+=f["vx"]*(2.4 if dist<65 else 1.0)
+            f["x"]+=f["vx"]
             if f["x"]>w-35: f["vx"]=-abs(f["vx"])
             elif f["x"]<35: f["vx"]=abs(f["vx"])
         self.update()
@@ -1347,7 +1362,10 @@ class FunPadWindow(QMainWindow):
         main_layout.addLayout(music_bar)
 
         workspace_layout=QHBoxLayout()
-        tool_panel=QVBoxLayout()
+        left_widget=QWidget()
+        left_widget.setFixedWidth(185)
+        tool_panel=QVBoxLayout(left_widget)
+        tool_panel.setContentsMargins(0, 0, 0, 0)
         tool_grid=QGridLayout()
         self.tool_buttons={}
 
@@ -1509,7 +1527,7 @@ class FunPadWindow(QMainWindow):
         self.scroll_area.setWidget(self.canvas)
         self.scroll_area.setAlignment(Qt.AlignCenter)
 
-        workspace_layout.addLayout(tool_panel)
+        workspace_layout.addWidget(left_widget)
         workspace_layout.addWidget(self.scroll_area, stretch=1)
         workspace_layout.addLayout(right_panel)
 
@@ -1656,12 +1674,7 @@ class FunPadWindow(QMainWindow):
         self.canvas.commit_lasso()
         self.canvas.poly_points=[]
         for key, btn in self.tool_buttons.items():
-            active=(key==tool_key)
-            btn.setChecked(active)
-            btn.setStyleSheet(
-                "background-color: #bde0fe; border: 1px solid #0077b6; font-weight: bold; padding: 5px;"
-                if active else "padding: 5px;"
-            )
+            btn.setChecked(key==tool_key)
         self.rebuild_tool_options(tool_key)
 
     def change_tool_opacity(self, value):
@@ -1669,10 +1682,14 @@ class FunPadWindow(QMainWindow):
         self.canvas.tool_opacity=value/100.0
 
     def rebuild_tool_options(self, tool_key):
-        while self.tool_options_layout.count():
-            item=self.tool_options_layout.takeAt(0)
-            if item.widget():
-                item.widget().deleteLater()
+        def clear_layout(layout):
+            while layout.count():
+                item=layout.takeAt(0)
+                if item.widget():
+                    item.widget().deleteLater()
+                elif item.layout():
+                    clear_layout(item.layout())
+        clear_layout(self.tool_options_layout)
 
         def add_combo(label_text, items, current_val, setter):
             self.tool_options_layout.addWidget(QLabel(label_text))
