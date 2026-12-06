@@ -16,7 +16,7 @@ from PyQt5.QtWidgets import (
 from PyQt5.QtGui import (
     QImage, QPen, QPainter, QColor, QPolygonF, QPolygon, QPainterPath,
     QKeySequence, QFont, QFontMetrics, QPixmap, QIcon, QCursor,
-    QLinearGradient, QRadialGradient, QBrush
+    QLinearGradient, QRadialGradient, QBrush, QTransform
 )
 from PyQt5.QtCore import Qt, QPoint, QPointF, QRect, QRectF, QUrl, QSize, QTimer
 from PyQt5.QtMultimedia import QSoundEffect, QMediaPlayer, QMediaPlaylist, QMediaContent
@@ -324,7 +324,6 @@ class CanvasWidget(QWidget):
         self.secondary_color=QColor(Qt.white)
         self.active_draw_color=self.brush_color
         self.brush_size=4
-        self.brush_size=4
         self.layer_names=["Background", "Layer 1"]
         self.layer_visible=[True, True]
 
@@ -361,6 +360,11 @@ class CanvasWidget(QWidget):
         self.layer_moving=False
         self.layer_move_start=QPoint()
         self.layer_move_offset=QPoint()
+
+        #transform
+        self.transform_angle=0
+        self.transform_scale=1.0
+        self.transform_base_img=None
 
 
     def set_active_layer_opacity(self, opacity_float):
@@ -479,7 +483,7 @@ class CanvasWidget(QWidget):
                 dy=random.randint(-radius, radius)
                 if self.spray_shape=="rect" or dx*dx+dy*dy<=radius*radius:
                     painter.drawPoint(pos.x()+dx, pos.y()+dy)
-        else:  # brush styles
+        else:
             if self.brush_style=="flat":
                 pen=QPen(self._apply_tool_alpha(self.active_draw_color), self.brush_size, Qt.SolidLine, Qt.FlatCap, Qt.RoundJoin)
                 painter.setPen(pen)
@@ -503,10 +507,20 @@ class CanvasWidget(QWidget):
         self.update()
 
     def draw_shape(self, painter, p1, p2):
-        pen=QPen(self.active_draw_color, self.brush_size, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
-        painter.setPen(pen)
+        self._apply_shape_pen_and_brush(painter)
         rect=QRect(p1, p2).normalized()
         if self.current_tool=="line":
+            cap=Qt.RoundCap if self.line_cap=="round" else Qt.SquareCap
+            stroke_c=self._apply_tool_alpha(self.active_draw_color)
+            line_pen=QPen(
+                stroke_c,
+                self.brush_size,
+                self._get_line_pen_style(),
+                cap,
+                Qt.RoundJoin,
+            )
+            painter.setPen(line_pen)
+            painter.setBrush(Qt.NoBrush)
             painter.drawLine(p1, p2)
         elif self.current_tool=="rect":
             painter.drawRect(rect)
@@ -519,15 +533,20 @@ class CanvasWidget(QWidget):
             for i in range(10):
                 angle=math.radians(-90+i*36)
                 scale=1.0 if i%2==0 else 0.4
-                points.append(QPointF(cx+rx*scale*math.cos(angle), cy+ry*scale*math.sin(angle)))
+                points.append(
+                    QPointF(
+                        cx+rx*scale*math.cos(angle),
+                        cy+ry*scale*math.sin(angle),
+                    )
+                )
             painter.drawPolygon(QPolygonF(points))
         elif self.current_tool=="round_rect":
-          painter.drawRoundedRect(rect, 15, 15)
+            painter.drawRoundedRect(rect, 15, 15)
         elif self.current_tool=="triangle":
-          top=QPoint(rect.center().x(), rect.top())
-          bl=QPoint(rect.left(), rect.bottom())
-          br=QPoint(rect.right(), rect.bottom())
-          painter.drawPolygon(QPolygon([top, bl, br]))
+            top=QPoint(rect.center().x(), rect.top())
+            bl=QPoint(rect.left(), rect.bottom())
+            br=QPoint(rect.right(), rect.bottom())
+            painter.drawPolygon(QPolygon([top, bl, br]))
 
     #mouse event tracking 
     def mousePressEvent(self, event):
@@ -837,6 +856,7 @@ class CanvasWidget(QWidget):
             self.update()
             return True
         return False
+    
     def commit_lasso(self):
         if self.lasso_floating is not None:
             painter=QPainter(self.layers[self.active_layer_index])
@@ -849,11 +869,62 @@ class CanvasWidget(QWidget):
         self.lasso_dragging=False
         self.update()
 
+    def apply_transform(self, angle_delta=0, scale_val=None, flip_h=False, flip_v=False):
+        if self.transform_base_img is None:
+            if self.lasso_floating is not None:
+                self.transform_base_img=self.lasso_floating.copy()
+            else:
+                self.save_undo_state()
+                self.transform_base_img=self.layers[self.active_layer_index].copy()
+            self.transform_angle=0
+            self.transform_scale=1.0
+
+        self.transform_angle=(self.transform_angle+angle_delta)%360
+        if scale_val is not None:
+            self.transform_scale=max(0.2, min(4.0, scale_val))
+
+        src=self.transform_base_img
+        if flip_h or flip_v:
+            src=src.mirrored(flip_h, flip_v)
+            self.transform_base_img=src
+
+        cx, cy=src.width()/2.0, src.height()/2.0
+        t=QTransform()
+        t.translate(cx, cy)
+        t.rotate(self.transform_angle)
+        t.scale(self.transform_scale, self.transform_scale)
+        t.translate(-cx, -cy)
+
+        if self.lasso_floating is not None:
+            result=QImage(self.size(), QImage.Format_ARGB32)
+            result.fill(Qt.transparent)
+            p=QPainter(result)
+            p.setRenderHint(QPainter.SmoothPixmapTransform)
+            p.setTransform(t)
+            p.drawImage(0, 0, src)
+            p.end()
+            self.lasso_floating=result
+        else:
+            result=QImage(self.size(), QImage.Format_ARGB32)
+            result.fill(Qt.white if self.active_layer_index==0 else Qt.transparent)
+            p=QPainter(result)
+            p.setRenderHint(QPainter.SmoothPixmapTransform)
+            p.setTransform(t)
+            p.drawImage(0, 0, src)
+            p.end()
+            self.layers[self.active_layer_index]=result
+        self.update()
+
+    def commit_transform(self):
+        self.transform_base_img=None
+        self.transform_angle=0
+        self.transform_scale=1.0
+
     def finish_polygon(self):
         if len(self.poly_points)>=3:
             self.save_undo_state()
             painter=QPainter(self.layers[self.active_layer_index])
-            painter.setPen(QPen(self.active_draw_color, self.brush_size, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            self._apply_shape_pen_and_brush(painter)
             painter.drawPolygon(QPolygon(self.poly_points))
             painter.end()
         self.poly_points=[]
@@ -932,7 +1003,7 @@ class CanvasWidget(QWidget):
         if effect in ("Wavy (MS Paint)", "Arc / Rainbow"):
             x, n=pos.x(), max(1, len(text)-1)
             for idx, ch in enumerate(text):
-                y_off=int(math.sin(idx * 0.65) * max(5, font.pointSize()//3)) if effect=="Wavy (MS Paint)" else -int(math.sin((idx / n) * math.pi) * max(12, font.pointSize()))
+                y_off=int(math.sin(idx*0.65)*max(5, font.pointSize()//3)) if effect=="Wavy (MS Paint)" else -int(math.sin((idx/n)*math.pi)*max(12, font.pointSize()))
                 painter.setPen(QPen(color))
                 painter.drawText(QPoint(x, pos.y()+y_off), ch)
                 x += fm.horizontalAdvance(ch)
@@ -969,7 +1040,7 @@ class FunPadWindow(QMainWindow):
         music_bar.addWidget(self.prev_btn)
 
         self.play_pause_btn=QPushButton("⏸")
-        self.play_pause_btn.setToolTip("Pause / Play")
+        self.play_pause_btn.setToolTip("Pause/Play")
         self.play_pause_btn.clicked.connect(self.toggle_music_playback)
         music_bar.addWidget(self.play_pause_btn)
 
@@ -1005,7 +1076,7 @@ class FunPadWindow(QMainWindow):
             ("bucket", "🪣", "Fill Bucket", "bucket.wav"),
             ("dropper", "💉", "Eyedropper", "dropper.wav"),
             ("lasso", "✂", "Lasso Select", "lasso select.wav"),
-            ("move", "✥", "Move Selection / Layer", "pop.wav"),
+            ("move", "✥", "Move Selection/Layer", "pop.wav"),
             ("text", "T", "Text Tool", "text.wav"),
             ("line", "╱", "Line", "line.wav"),
             ("rect", "▭", "Rectangle", "rectangle.wav"),
@@ -1268,10 +1339,37 @@ class FunPadWindow(QMainWindow):
             add_combo("Line Style:", [("solid", "Solid"), ("dash", "Dashed"), ("dot", "Dotted"), ("dashdot", "Dash-Dot")],
                       self.canvas.line_style, lambda v: setattr(self.canvas, "line_style", v))
         elif tool_key in ("rect", "round_rect", "ellipse", "triangle", "star", "polygon"):
-            add_combo("Fill Mode:", [("outline", "Outline Only"), ("fill", "Solid Fill (1°)"), ("both", "Outline + 2° Fill")],
+            add_combo("Fill Mode:", [("outline", "Outline Only"), ("fill", "Solid Fill (1°)"), ("both", "Outline+2° Fill")],
                       self.canvas.shape_mode, lambda v: setattr(self.canvas, "shape_mode", v))
             add_combo("Border Style:", [("solid", "Solid"), ("dash", "Dashed"), ("dot", "Dotted"), ("dashdot", "Dash-Dot")],
                       self.canvas.shape_line_style, lambda v: setattr(self.canvas, "shape_line_style", v))
+        elif tool_key=="move":
+            self.tool_options_layout.addWidget(QLabel("Transform:"))
+            rot_row=QHBoxLayout()
+            ccw_btn=QPushButton("↺ 90°")
+            ccw_btn.clicked.connect(lambda: self.canvas.apply_transform(angle_delta=-90))
+            cw_btn=QPushButton("↻ 90°")
+            cw_btn.clicked.connect(lambda: self.canvas.apply_transform(angle_delta=90))
+            fh_btn=QPushButton("⇄")
+            fh_btn.setToolTip("Flip Horizontal")
+            fh_btn.clicked.connect(lambda: self.canvas.apply_transform(flip_h=True))
+            fv_btn=QPushButton("⇅")
+            fv_btn.setToolTip("Flip Vertical")
+            fv_btn.clicked.connect(lambda: self.canvas.apply_transform(flip_v=True))
+            for b in (ccw_btn, cw_btn, fh_btn, fv_btn):
+                rot_row.addWidget(b)
+            self.tool_options_layout.addLayout(rot_row)
+
+            scale_lbl=QLabel("Scale: 100%")
+            scale_sl=QSlider(Qt.Horizontal)
+            scale_sl.setRange(25, 250)
+            scale_sl.setValue(100)
+            scale_sl.valueChanged.connect(lambda v: (
+                scale_lbl.setText(f"Scale: {v}%"),
+                self.canvas.apply_transform(scale_val=v/100.0)
+            ))
+            self.tool_options_layout.addWidget(scale_lbl)
+            self.tool_options_layout.addWidget(scale_sl)
 
     def update_color_button_style(self, _color=None):
         for btn, col in [(self.primary_color_btn, self.canvas.brush_color), (self.secondary_color_btn, self.canvas.secondary_color)]:
