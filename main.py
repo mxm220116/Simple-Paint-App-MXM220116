@@ -203,6 +203,58 @@ class TextToolDialog(QDialog):
         font.setItalic(self.italic_chk.isChecked())
         return self.text_input.text(), font, self.text_color, self.effect_combo.currentText()
 
+class CanvasSizeDialog(QDialog):
+    def __init__(self, current_size, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Resize Canvas")
+        self.aspect=current_size.width()/max(1, current_size.height())
+        self._syncing=False
+
+        layout=QVBoxLayout(self)
+        grid=QGridLayout()
+        grid.addWidget(QLabel("Width (px):"), 0, 0)
+        self.w_spin=QSpinBox()
+        self.w_spin.setRange(100, 4000)
+        self.w_spin.setValue(current_size.width())
+        grid.addWidget(self.w_spin, 0, 1)
+
+        grid.addWidget(QLabel("Height (px):"), 1, 0)
+        self.h_spin=QSpinBox()
+        self.h_spin.setRange(100, 4000)
+        self.h_spin.setValue(current_size.height())
+        grid.addWidget(self.h_spin, 1, 1)
+        layout.addLayout(grid)
+
+        self.lock_chk=QCheckBox("Lock Aspect Ratio")
+        self.lock_chk.setChecked(True)
+        self.scale_chk=QCheckBox("Scale Existing Artwork")
+        self.scale_chk.setChecked(True)
+        layout.addWidget(self.lock_chk)
+        layout.addWidget(self.scale_chk)
+
+        self.w_spin.valueChanged.connect(self._on_w_changed)
+        self.h_spin.valueChanged.connect(self._on_h_changed)
+
+        buttons=QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    def _on_w_changed(self, w):
+        if self.lock_chk.isChecked() and not self._syncing:
+            self._syncing=True
+            self.h_spin.setValue(max(100, int(round(w/self.aspect))))
+            self._syncing=False
+
+    def _on_h_changed(self, h):
+        if self.lock_chk.isChecked() and not self._syncing:
+            self._syncing=True
+            self.w_spin.setValue(max(100, int(round(h*self.aspect))))
+            self._syncing=False
+
+    def get_resize_data(self):
+        return QSize(self.w_spin.value(), self.h_spin.value()), self.scale_chk.isChecked()
+
 class AeroAquariumOverlay(QWidget):
     def __init__(self, parent, on_bubble_pop=None):
         super().__init__(parent)
@@ -1249,6 +1301,9 @@ class FunPadWindow(QMainWindow):
         layer_btns.addWidget(vis_layer_btn)
         right_panel.addLayout(layer_btns)
 
+        resize_btn=QPushButton("📐 Canvas Size")
+        resize_btn.clicked.connect(self.open_canvas_size_dialog)
+        right_panel.addWidget(resize_btn)
         clear_btn=QPushButton("🗑 Clear Canvas")
         clear_btn.clicked.connect(self.confirm_clear_canvas)
         right_panel.addWidget(clear_btn)
@@ -1540,6 +1595,16 @@ class FunPadWindow(QMainWindow):
         if self.canvas.redo():
             self.play_sfx("redo.wav")
             self.refresh_layer_list()
+
+    def open_canvas_size_dialog(self):
+        self.play_sfx("open menu.wav")
+        dlg=CanvasSizeDialog(self.canvas.base_canvas_size, self)
+        if dlg.exec_()==QDialog.Accepted:
+            new_size, scale_contents=dlg.get_resize_data()
+            self.canvas.resize_canvas(new_size, scale_contents)
+            self.play_sfx("confirm success.wav")
+        else:
+            self.play_sfx("close menu.wav")
 
     def confirm_clear_canvas(self):
         self.play_sfx("open menu.wav")
