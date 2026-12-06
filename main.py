@@ -327,8 +327,20 @@ class CanvasWidget(QWidget):
         self.brush_size=4
         self.layer_names=["Background", "Layer 1"]
         self.layer_visible=[True, True]
+
         self.undo_stack=[]
         self.redo_stack=[]
+
+        #tool options
+        self.eraser_shape="circle"
+        self.spray_shape="circle"
+        self.pencil_style="hb"
+        self.brush_style="round"
+        self.tool_opacity=1.0
+        self.line_style="solid"
+        self.shape_line_style="solid"
+        self.line_cap="round"
+        self.shape_mode="outline"
 
         #curves
         self.curve_stage=0
@@ -381,6 +393,34 @@ class CanvasWidget(QWidget):
         if self.on_color_picked:
             self.on_color_picked(picked)
 
+    def _apply_tool_alpha(self, color, base_alpha=255):
+        c=QColor(color)
+        c.setAlpha(max(5, min(255, int(base_alpha*self.tool_opacity))))
+        return c
+
+    def _get_line_pen_style(self, style_name=None):
+        return {
+            "solid": Qt.SolidLine,
+            "dash": Qt.DashLine,
+            "dot": Qt.DotLine,
+            "dashdot": Qt.DashDotLine,
+        }.get(style_name or self.line_style, Qt.SolidLine)
+
+    def _apply_shape_pen_and_brush(self, painter):
+        cap=Qt.RoundCap if self.line_cap=="round" else Qt.SquareCap
+        stroke_c=self._apply_tool_alpha(self.active_draw_color)
+        pen=QPen(stroke_c, self.brush_size, self._get_line_pen_style(self.shape_line_style), cap, Qt.RoundJoin)
+        if self.shape_mode=="fill":
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(QBrush(stroke_c))
+        elif self.shape_mode=="both":
+            painter.setPen(pen)
+            raw_fill=self.brush_color if self.active_draw_color==self.secondary_color else self.secondary_color
+            painter.setBrush(QBrush(self._apply_tool_alpha(raw_fill)))
+        else:
+            painter.setPen(pen)
+            painter.setBrush(Qt.NoBrush)
+
     def flood_fill(self, start_pos):
         if not self.rect().contains(start_pos):
             return
@@ -407,28 +447,56 @@ class CanvasWidget(QWidget):
     def draw_freehand_step(self, pos):
         active_image=self.layers[self.active_layer_index]
         painter=QPainter(active_image)
+        painter.setRenderHint(QPainter.Antialiasing, True)
 
         if self.current_tool=="eraser":
-            painter.setCompositionMode(QPainter.CompositionMode_Clear)
-            pen=QPen(Qt.transparent, self.brush_size, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
-            painter.setPen(pen)
+            painter.setCompositionMode(QPainter.CompositionMode_Clear if self.active_layer_index>0 else QPainter.CompositionMode_SourceOver)
+            erase_col=Qt.transparent if self.active_layer_index>0 else Qt.white
+            cap=Qt.RoundCap if self.eraser_shape=="circle" else Qt.SquareCap
+            join=Qt.RoundJoin if self.eraser_shape=="circle" else Qt.MiterJoin
+            painter.setPen(QPen(erase_col, self.brush_size, Qt.SolidLine, cap, join))
             painter.drawLine(self.last_point, pos)
         elif self.current_tool=="pencil":
-          pen=QPen(self.active_draw_color, max(1, self.brush_size//2), Qt.SolidLine, Qt.SquareCap, Qt.MiterJoin)
-          painter.setPen(pen)
-          painter.drawLine(self.last_point, pos)
+            if self.pencil_style=="pixel":
+                painter.setRenderHint(QPainter.Antialiasing, False)
+                painter.setPen(QPen(self._apply_tool_alpha(self.active_draw_color), 1, Qt.SolidLine))
+                painter.drawLine(self.last_point, pos)
+            elif self.pencil_style=="2b":
+                painter.setPen(QPen(self._apply_tool_alpha(self.active_draw_color, 195), max(2, self.brush_size), Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+                painter.drawLine(self.last_point, pos)
+            elif self.pencil_style=="sketch":
+                painter.setPen(QPen(self._apply_tool_alpha(self.active_draw_color, 150), max(1, self.brush_size//2), Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+                painter.drawLine(self.last_point, pos)
+                painter.drawLine(self.last_point+QPoint(2, -1), pos+QPoint(2, -1))
+            else:
+                painter.setPen(QPen(self._apply_tool_alpha(self.active_draw_color), max(1, self.brush_size//2), Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+                painter.drawLine(self.last_point, pos)
         elif self.current_tool=="spray":
-            painter.setPen(QPen(self.active_draw_color, 2))
+            painter.setPen(QPen(self._apply_tool_alpha(self.active_draw_color, 180), 2))
             radius=max(6, self.brush_size*2)
             for _ in range(radius*2):
                 dx=random.randint(-radius, radius)
                 dy=random.randint(-radius, radius)
-                if dx*dx+dy*dy<=radius*radius:
+                if self.spray_shape=="rect" or dx*dx+dy*dy<=radius*radius:
                     painter.drawPoint(pos.x()+dx, pos.y()+dy)
-        else:
-            pen=QPen(self.active_draw_color, self.brush_size, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
-            painter.setPen(pen)
-            painter.drawLine(self.last_point, pos)
+        else:  # brush styles
+            if self.brush_style=="flat":
+                pen=QPen(self._apply_tool_alpha(self.active_draw_color), self.brush_size, Qt.SolidLine, Qt.FlatCap, Qt.RoundJoin)
+                painter.setPen(pen)
+                painter.drawLine(self.last_point, pos)
+            elif self.brush_style=="marker":
+                pen=QPen(self._apply_tool_alpha(self.active_draw_color, 115), self.brush_size, Qt.SolidLine, Qt.SquareCap, Qt.RoundJoin)
+                painter.setPen(pen)
+                painter.drawLine(self.last_point, pos)
+            elif self.brush_style=="watercolor":
+                painter.setPen(QPen(self._apply_tool_alpha(self.active_draw_color, 45), int(self.brush_size*1.4), Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+                painter.drawLine(self.last_point, pos)
+                painter.setPen(QPen(self._apply_tool_alpha(self.active_draw_color, 85), max(1, int(self.brush_size*0.7)), Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+                painter.drawLine(self.last_point, pos)
+            else:
+                pen=QPen(self._apply_tool_alpha(self.active_draw_color), self.brush_size, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
+                painter.setPen(pen)
+                painter.drawLine(self.last_point, pos)
 
         painter.end()
         self.last_point=pos
@@ -957,6 +1025,8 @@ class FunPadWindow(QMainWindow):
             self.tool_buttons[key]=btn
             tool_grid.addWidget(btn, idx//3, idx%3)
         tool_panel.addLayout(tool_grid)
+        self.tool_options_layout=QVBoxLayout()
+        tool_panel.addLayout(self.tool_options_layout)
         
         color_box=QHBoxLayout()
         self.primary_color_btn=QPushButton("1° Color")
@@ -988,6 +1058,14 @@ class FunPadWindow(QMainWindow):
         self.size_slider.valueChanged.connect(self.change_brush_size)
         tool_panel.addWidget(self.size_label)
         tool_panel.addWidget(self.size_slider)
+
+        self.tool_opacity_label=QLabel("Tool Opacity: 100%")
+        self.tool_opacity_slider=QSlider(Qt.Horizontal)
+        self.tool_opacity_slider.setRange(5, 100)
+        self.tool_opacity_slider.setValue(100)
+        self.tool_opacity_slider.valueChanged.connect(self.change_tool_opacity)
+        tool_panel.addWidget(self.tool_opacity_label)
+        tool_panel.addWidget(self.tool_opacity_slider)
 
         self.opacity_label=QLabel("Layer Opacity: 100%")
         self.opacity_slider=QSlider(Qt.Horizontal)
@@ -1151,6 +1229,49 @@ class FunPadWindow(QMainWindow):
                 "background-color: #bde0fe; border: 1px solid #0077b6; font-weight: bold; padding: 5px;"
                 if active else "padding: 5px;"
             )
+        self.rebuild_tool_options(tool_key)
+
+    def change_tool_opacity(self, value):
+        self.tool_opacity_label.setText(f"Tool Opacity: {value}%")
+        self.canvas.tool_opacity=value/100.0
+
+    def rebuild_tool_options(self, tool_key):
+        while self.tool_options_layout.count():
+            item=self.tool_options_layout.takeAt(0)
+            if item.widget():
+                item.widget().deleteLater()
+
+        def add_combo(label_text, items, current_val, setter):
+            self.tool_options_layout.addWidget(QLabel(label_text))
+            cb=QComboBox()
+            for val, display in items:
+                cb.addItem(display, val)
+            idx=cb.findData(current_val)
+            if idx>=0:
+                cb.setCurrentIndex(idx)
+            cb.currentIndexChanged.connect(lambda i: setter(cb.itemData(i)))
+            self.tool_options_layout.addWidget(cb)
+
+        if tool_key=="pencil":
+            add_combo("Pencil Type:", [("hb", "HB Standard"), ("2b", "2B Soft"), ("pixel", "1px Pixel"), ("sketch", "Sketchy")],
+                      self.canvas.pencil_style, lambda v: setattr(self.canvas, "pencil_style", v))
+        elif tool_key=="brush":
+            add_combo("Brush Kind:", [("round", "Round"), ("flat", "Flat Chisel"), ("marker", "Marker"), ("watercolor", "Watercolor")],
+                      self.canvas.brush_style, lambda v: setattr(self.canvas, "brush_style", v))
+        elif tool_key=="eraser":
+            add_combo("Eraser Tip:", [("circle", "Round"), ("square", "Square")],
+                      self.canvas.eraser_shape, lambda v: setattr(self.canvas, "eraser_shape", v))
+        elif tool_key=="spray":
+            add_combo("Spray Nozzle:", [("circle", "Round"), ("rect", "Square")],
+                      self.canvas.spray_shape, lambda v: setattr(self.canvas, "spray_shape", v))
+        elif tool_key in ("line", "curve"):
+            add_combo("Line Style:", [("solid", "Solid"), ("dash", "Dashed"), ("dot", "Dotted"), ("dashdot", "Dash-Dot")],
+                      self.canvas.line_style, lambda v: setattr(self.canvas, "line_style", v))
+        elif tool_key in ("rect", "round_rect", "ellipse", "triangle", "star", "polygon"):
+            add_combo("Fill Mode:", [("outline", "Outline Only"), ("fill", "Solid Fill (1°)"), ("both", "Outline + 2° Fill")],
+                      self.canvas.shape_mode, lambda v: setattr(self.canvas, "shape_mode", v))
+            add_combo("Border Style:", [("solid", "Solid"), ("dash", "Dashed"), ("dot", "Dotted"), ("dashdot", "Dash-Dot")],
+                      self.canvas.shape_line_style, lambda v: setattr(self.canvas, "shape_line_style", v))
 
     def update_color_button_style(self, _color=None):
         for btn, col in [(self.primary_color_btn, self.canvas.brush_color), (self.secondary_color_btn, self.canvas.secondary_color)]:
