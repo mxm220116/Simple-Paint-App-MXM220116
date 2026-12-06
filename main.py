@@ -49,12 +49,31 @@ from PyQt5.QtMultimedia import QSoundEffect, QMediaPlayer, QMediaPlaylist, QMedi
     # https://doc.qt.io/qt-5/qtimer.html
     # https://doc.qt.io/qt-5/qradialgradient.html
     # https://doc.qt.io/qt-5/qscrollarea.html
+    # https://doc.qt.io/qt-5/qspinbox.html#valueChanged
+    # https://doc.qt.io/qt-5/qdialogbuttonbox.html#StandardButton-enum
+    # https://doc.qt.io/qt-5/qsize.htm
+    # https://doc.qt.io/qt-5/qpainter.html#drawText-10
+    # https://doc.qt.io/qt-5/qlayout.html#takeAt
+    # https://www.pythonguis.com/tutorials/pyqt-layouts/
+    # https://www.pythonguis.com/tutorials/pyqt-bitmap-graphics/
+    # https://zetcode.com/gui/pyqt5/painting/
+    # https://doc.qt.io/qt-5/qpainterpath.html#simplified
+    # https://doc.qt.io/qt-5/qlineargradient.html
+    # https://doc.qt.io/qt-5/qsoundeffect.html#setVolume
+    # https://doc.qt.io/qt-5/qabstractslider.html#valueChanged
+
 
 THEMES={
     "Aqua Aero": {"bg_top": "#d8f3ff", "bg_bot": "#89d4ff", "panel": "rgba(255, 255, 255, 195)", "border": "#38a3d1", "btn_top": "#ffffff", "btn_bot": "#bce8ff", "accent": "#0077b6", "text": "#003554"},
     "Eco Lime": {"bg_top": "#e8ffd8", "bg_bot": "#9ee37d", "panel": "rgba(255, 255, 255, 195)", "border": "#4ea832", "btn_top": "#ffffff", "btn_bot": "#ccf5b8", "accent": "#2d6a4f", "text": "#1b4332"},
     "Sunset Vista": {"bg_top": "#fff0db", "bg_bot": "#ffb482", "panel": "rgba(255, 255, 255, 195)", "border": "#e07a3f", "btn_top": "#ffffff", "btn_bot": "#ffd6ba", "accent": "#c8553d", "text": "#5c2018"},
     "Lavender Glass": {"bg_top": "#f3e8ff", "bg_bot": "#c8b6ff", "panel": "rgba(255, 255, 255, 195)", "border": "#8367c7", "btn_top": "#ffffff", "btn_bot": "#e2d4ff", "accent": "#5e548e", "text": "#231942"},
+}
+
+STICKER_CATEGORIES={
+    "Aero Dream": [("bubble", "Bubble"), ("fish", "Tropical Fish"), ("music", "Music Note"), ("sparkle", "Sparkle")],
+    "Nature": [("flower", "Flower"), ("leaf", "Eco Leaf"), ("cloud", "Cloud"), ("star", "Star")],
+    "Fun & Retro": [("smile", "Smiley"), ("heart", "Heart"), ("cd", "Shiny CD"), ("custom_symbol", "4-Point Star")],
 }
 
 def create_aero_icon(kind, accent="#0077b6"):
@@ -343,6 +362,124 @@ class AeroAquariumOverlay(QWidget):
             p.drawPolygon(QPolygonF([QPointF(cx-d*s*0.8, cy), QPointF(cx-d*s*1.5, cy-s*0.45), QPointF(cx-d*s*1.5, cy+s*0.45)]))
         p.end()
 
+def draw_sticker_graphic(painter, center, size, kind, accent=QColor("#00bbf9")):
+    painter.save()
+    painter.setRenderHint(QPainter.Antialiasing, True)
+    cx, cy=float(center.x()), float(center.y())
+    r=size/2.0
+
+    if kind=="bubble":
+        grad=QRadialGradient(cx-r*0.3, cy-r*0.3, r*1.2)
+        grad.setColorAt(0.0, QColor(255, 255, 255, 240))
+        grad.setColorAt(0.55, QColor(144, 224, 239, 150))
+        grad.setColorAt(1.0, QColor(0, 180, 216, 210))
+        painter.setBrush(QBrush(grad))
+        painter.setPen(QPen(QColor(0, 119, 182, 220), 1.8))
+        painter.drawEllipse(QPointF(cx, cy), r, r)
+        painter.setBrush(QColor(255, 255, 255, 220))
+        painter.setPen(Qt.NoPen)
+        painter.drawEllipse(QPointF(cx-r*0.35, cy-r*0.35), r*0.22, r*0.16)
+    elif kind=="fish":
+        grad=QLinearGradient(cx-r, cy-r*0.5, cx+r, cy+r*0.5)
+        grad.setColorAt(0.0, QColor("#ffb703"))
+        grad.setColorAt(1.0, QColor("#fb8500"))
+        painter.setBrush(QBrush(grad))
+        painter.setPen(QPen(QColor("#023047"), 1.6))
+        painter.drawEllipse(QPointF(cx+r*0.1, cy), r*0.72, r*0.45)
+        painter.drawPolygon(QPolygonF([QPointF(cx-r*0.55, cy), QPointF(cx-r, cy-r*0.4), QPointF(cx-r, cy+r*0.4)]))
+        painter.setBrush(Qt.white)
+        painter.drawEllipse(QPointF(cx+r*0.45, cy-r*0.1), r*0.13, r*0.13)
+        painter.setBrush(Qt.black)
+        painter.drawEllipse(QPointF(cx+r*0.48, cy-r*0.1), r*0.06, r*0.06)
+    elif kind=="star":
+        grad=QLinearGradient(cx, cy-r, cx, cy+r)
+        grad.setColorAt(0.0, QColor("#fff3b0"))
+        grad.setColorAt(1.0, QColor("#ffbe0b"))
+        painter.setBrush(QBrush(grad))
+        painter.setPen(QPen(QColor("#fb8500"), 1.6))
+        pts=[QPointF(cx+(r if i%2==0 else r*0.42)*math.cos(math.radians(-90+i*36)),
+                     cy+(r if i%2==0 else r*0.42)*math.sin(math.radians(-90+i*36))) for i in range(10)]
+        painter.drawPolygon(QPolygonF(pts))
+    elif kind=="heart":
+        grad=QLinearGradient(cx, cy-r, cx, cy+r)
+        grad.setColorAt(0.0, QColor("#ff8fab"))
+        grad.setColorAt(1.0, QColor("#fb6f92"))
+        painter.setBrush(QBrush(grad))
+        painter.setPen(QPen(QColor("#c9184a"), 1.6))
+        path=QPainterPath(QPointF(cx, cy+r*0.8))
+        path.cubicTo(QPointF(cx-r*1.2, cy+r*0.1), QPointF(cx-r*0.6, cy-r*0.85), QPointF(cx, cy-r*0.25))
+        path.cubicTo(QPointF(cx+r*0.6, cy-r*0.85), QPointF(cx+r*1.2, cy+r*0.1), QPointF(cx, cy+r*0.8))
+        painter.drawPath(path)
+    elif kind=="flower":
+        painter.setPen(QPen(QColor("#d63384"), 1.4))
+        painter.setBrush(QColor("#ffccd5"))
+        for i in range(6):
+            ang=math.radians(i*60)
+            painter.drawEllipse(QPointF(cx+r*0.45*math.cos(ang), cy+r*0.45*math.sin(ang)), r*0.36, r*0.36)
+        painter.setBrush(QColor("#ffd166"))
+        painter.drawEllipse(QPointF(cx, cy), r*0.3, r*0.3)
+    elif kind=="sparkle":
+        painter.setBrush(QColor("#72efdd"))
+        painter.setPen(QPen(QColor("#0077b6"), 1.4))
+        pts=[QPointF(cx, cy-r), QPointF(cx+r*0.25, cy-r*0.25), QPointF(cx+r, cy), QPointF(cx+r*0.25, cy+r*0.25),
+             QPointF(cx, cy+r), QPointF(cx-r*0.25, cy+r*0.25), QPointF(cx-r, cy), QPointF(cx-r*0.25, cy-r*0.25)]
+        painter.drawPolygon(QPolygonF(pts))
+    elif kind=="music":
+        painter.setBrush(QColor("#72efdd"))
+        painter.setPen(QPen(QColor("#0077b6"), 1.8, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        painter.drawEllipse(QPointF(cx-r*0.2, cy+r*0.42), r*0.34, r*0.25)
+        painter.drawLine(QPointF(cx+r*0.12, cy+r*0.42), QPointF(cx+r*0.12, cy-r*0.65))
+        painter.drawLine(QPointF(cx+r*0.12, cy-r*0.65), QPointF(cx+r*0.55, cy-r*0.35))
+    elif kind=="leaf":
+        grad=QLinearGradient(cx-r, cy-r, cx+r, cy+r)
+        grad.setColorAt(0.0, QColor("#b7e4c7"))
+        grad.setColorAt(1.0, QColor("#40916c"))
+        painter.setBrush(QBrush(grad))
+        painter.setPen(QPen(QColor("#1b4332"), 1.6))
+        path=QPainterPath(QPointF(cx-r*0.8, cy+r*0.6))
+        path.quadTo(QPointF(cx-r*0.5, cy-r*0.8), QPointF(cx+r*0.85, cy-r*0.75))
+        path.quadTo(QPointF(cx+r*0.6, cy+r*0.65), QPointF(cx-r*0.8, cy+r*0.6))
+        painter.drawPath(path)
+        painter.drawLine(QPointF(cx-r*0.7, cy+r*0.5), QPointF(cx+r*0.6, cy-r*0.5))
+    elif kind=="cd":
+        grad=QLinearGradient(cx-r, cy-r, cx+r, cy+r)
+        grad.setColorAt(0.0, QColor("#e0fbfc"))
+        grad.setColorAt(0.5, QColor("#cdb4db"))
+        grad.setColorAt(1.0, QColor("#a2d2ff"))
+        painter.setBrush(QBrush(grad))
+        painter.setPen(QPen(QColor("#0077b6"), 1.6))
+        painter.drawEllipse(QPointF(cx, cy), r, r)
+        painter.setBrush(Qt.white)
+        painter.drawEllipse(QPointF(cx, cy), r*0.28, r*0.28)
+    elif kind=="smile":
+        painter.setBrush(QColor("#ffd166"))
+        painter.setPen(QPen(QColor("#e07a3f"), 1.8))
+        painter.drawEllipse(QPointF(cx, cy), r, r)
+        painter.setBrush(QColor("#3d2c2e"))
+        painter.drawEllipse(QPointF(cx-r*0.32, cy-r*0.22), r*0.11, r*0.14)
+        painter.drawEllipse(QPointF(cx+r*0.32, cy-r*0.22), r*0.11, r*0.14)
+        painter.setBrush(Qt.NoBrush)
+        painter.drawArc(QRectF(cx-r*0.45, cy-r*0.2, r*0.9, r*0.65), 200*16, 140*16)
+    elif kind=="cloud":
+        p1=QPainterPath()
+        p1.addRoundedRect(QRectF(cx-r*0.85, cy-r*0.05, r*1.7, r*0.62), r*0.31, r*0.31)
+        p2=QPainterPath()
+        p2.addEllipse(QPointF(cx-r*0.2, cy-r*0.18), r*0.44, r*0.42)
+        p3=QPainterPath()
+        p3.addEllipse(QPointF(cx+r*0.28, cy-r*0.08), r*0.34, r*0.34)
+        cloud=p1.united(p2).united(p3)
+        painter.setBrush(QColor("#e0f7fa"))
+        painter.setPen(QPen(QColor("#0096c7"), 1.6))
+        painter.drawPath(cloud)
+    elif kind=="custom_symbol":
+        font=QFont()
+        font.setFamilies(["Segoe UI Symbol", "DejaVu Sans", "Arial Unicode MS"])
+        font.setPixelSize(int(size*0.82))
+        painter.setFont(font)
+        painter.setPen(QPen(accent))
+        painter.drawText(QRectF(cx-r, cy-r, size, size), Qt.AlignCenter | Qt.TextDontClip, "✦")
+    painter.restore()
+
 class CanvasWidget(QWidget):
     def __init__(self, width=800, height=600, on_color_picked=None):
         super().__init__()
@@ -394,6 +531,7 @@ class CanvasWidget(QWidget):
         self.shape_line_style="solid"
         self.line_cap="round"
         self.shape_mode="outline"
+        self.active_sticker="bubble"
 
         #curves
         self.curve_stage=0
@@ -669,6 +807,15 @@ class CanvasWidget(QWidget):
             return
         if self.current_tool=="bucket":
             self.flood_fill(pos)
+            return
+        if self.current_tool=="sticker":
+            self.save_undo_state()
+            painter=QPainter(self.layers[self.active_layer_index])
+            painter.setOpacity(self.tool_opacity)
+            stamp_px=max(28, self.brush_size*6)
+            draw_sticker_graphic(painter, pos, stamp_px, self.active_sticker, self.active_draw_color)
+            painter.end()
+            self.update()
             return
         if self.current_tool=="text":
             dlg=TextToolDialog(self.active_draw_color, self)
@@ -1179,6 +1326,7 @@ class FunPadWindow(QMainWindow):
             ("lasso", "✂", "Lasso Select", "lasso select.wav"),
             ("move", "✥", "Move Selection/Layer", "pop.wav"),
             ("text", "T", "Text Tool", "text.wav"),
+            ("sticker", "🫧", "Sticker Stamp", "pop.wav"),
             ("line", "╱", "Line", "line.wav"),
             ("rect", "▭", "Rectangle", "rectangle.wav"),
             ("ellipse", "◯", "Ellipse", "circle.wav"),
@@ -1463,6 +1611,45 @@ class FunPadWindow(QMainWindow):
                       self.canvas.shape_mode, lambda v: setattr(self.canvas, "shape_mode", v))
             add_combo("Border Style:", [("solid", "Solid"), ("dash", "Dashed"), ("dot", "Dotted"), ("dashdot", "Dash-Dot")],
                       self.canvas.shape_line_style, lambda v: setattr(self.canvas, "shape_line_style", v))
+        elif tool_key=="sticker":
+            self.tool_options_layout.addWidget(QLabel("Sticker Pack:"))
+            cat_cb=QComboBox()
+            cat_cb.addItems(list(STICKER_CATEGORIES.keys()))
+            self.tool_options_layout.addWidget(cat_cb)
+
+            grid_holder=QWidget()
+            sticker_grid=QGridLayout(grid_holder)
+            sticker_grid.setContentsMargins(0, 2, 0, 2)
+            self.tool_options_layout.addWidget(grid_holder)
+
+            def make_sticker_icon(kind):
+                pm=QPixmap(28, 28)
+                pm.fill(Qt.transparent)
+                p=QPainter(pm)
+                draw_sticker_graphic(p, QPoint(14, 14), 22, kind)
+                p.end()
+                return QIcon(pm)
+
+            def populate_stickers(cat_name):
+                while sticker_grid.count():
+                    it=sticker_grid.takeAt(0)
+                    if it.widget():
+                        it.widget().deleteLater()
+                for idx, (kind, tip) in enumerate(STICKER_CATEGORIES[cat_name]):
+                    b=QPushButton()
+                    b.setIcon(make_sticker_icon(kind))
+                    b.setIconSize(QSize(24, 24))
+                    b.setToolTip(tip)
+                    b.setFixedSize(36, 36)
+                    b.clicked.connect(lambda _, k=kind: (
+                        setattr(self.canvas, "active_sticker", k),
+                        self.play_sfx("pop.wav")
+                    ))
+                    sticker_grid.addWidget(b, idx//4, idx%4)
+
+            cat_cb.currentTextChanged.connect(populate_stickers)
+            populate_stickers(cat_cb.currentText())
+
         elif tool_key=="move":
             self.tool_options_layout.addWidget(QLabel("Transform:"))
             rot_row=QHBoxLayout()
