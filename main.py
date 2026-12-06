@@ -252,7 +252,7 @@ class AeroAquariumOverlay(QWidget):
         return None
 
     def mouseMoveEvent(self, event):
-        self.mouse_pos=self._canvas_pos(event.pos())
+        self.mouse_pos=event.pos()
         if not self._hit_entity(event.pos()):
             event.ignore()
 
@@ -418,7 +418,7 @@ class CanvasWidget(QWidget):
         self.update()
 
     def pick_color_at(self, pos, use_secondary=False):
-        if not self.rect().contains(pos):
+        if not QRect(QPoint(0, 0), self.base_canvas_size).contains(pos):
             return
         composite=QImage(self.base_canvas_size, QImage.Format_ARGB32)
         painter=QPainter(composite)
@@ -467,7 +467,7 @@ class CanvasWidget(QWidget):
             painter.setBrush(Qt.NoBrush)
 
     def flood_fill(self, start_pos):
-        if not self.rect().contains(start_pos):
+        if not QRect(QPoint(0, 0), self.base_canvas_size).contains(start_pos):
             return
         img=self.layers[self.active_layer_index]
         target_rgba=img.pixel(start_pos)
@@ -744,7 +744,7 @@ class CanvasWidget(QWidget):
                 p_clear=QPainter(active_img)
                 p_clear.setClipPath(path)
                 p_clear.setCompositionMode(QPainter.CompositionMode_Clear)
-                p_clear.fillRect(self.rect(), Qt.transparent)
+                p_clear.fillRect(QRect(QPoint(0, 0), self.base_canvas_size), Qt.transparent)
                 p_clear.end()
 
                 self.lasso_floating=cutout
@@ -768,7 +768,7 @@ class CanvasWidget(QWidget):
                     self.curve_stage=2
                 elif self.curve_stage==2:
                     painter=QPainter(self.layers[self.active_layer_index])
-                    painter.setPen(QPen(self.active_draw_color, self.brush_size, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+                    painter.setPen(QPen(self._apply_tool_alpha(self.active_draw_color), self.brush_size, self._get_line_pen_style(), Qt.RoundCap, Qt.RoundJoin))
                     path=QPainterPath(self.curve_start)
                     path.quadTo(pos, self.curve_end)
                     painter.drawPath(path)
@@ -797,7 +797,7 @@ class CanvasWidget(QWidget):
         if self.drawing and self.current_tool in ("line", "rect", "ellipse", "star", "round_rect", "triangle"):
             self.draw_shape(canvas_painter, self.start_point, self. current_point)
         elif self.current_tool=="curve" and self.curve_stage>0:
-            canvas_painter.setPen(QPen(self.active_draw_color, self.brush_size, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            canvas_painter.setPen(QPen(self._apply_tool_alpha(self.active_draw_color), self.brush_size, self._get_line_pen_style(), Qt.RoundCap, Qt.RoundJoin))
             path=QPainterPath(self.curve_start)
             ctrl=self.current_point if self.curve_stage==2 else self.curve_control
             end=self.current_point if self.curve_stage==1 else self.curve_end
@@ -813,7 +813,7 @@ class CanvasWidget(QWidget):
             canvas_painter.setPen(QPen(Qt.darkBlue, 1, Qt.DashLine))
             canvas_painter.drawPolyline(QPolygon(self.lasso_points))
         elif self.current_tool=="polygon" and self.poly_points:
-            canvas_painter.setPen(QPen(self.active_draw_color, self.brush_size, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            canvas_painter.setPen(QPen(self._apply_tool_alpha(self.active_draw_color), self.brush_size, self._get_line_pen_style(self.shape_line_style), Qt.RoundCap, Qt.RoundJoin))
             canvas_painter.drawPolyline(QPolygon(self.poly_points+[self.current_point]))
         canvas_painter.end()
 
@@ -842,6 +842,7 @@ class CanvasWidget(QWidget):
         )
         self.redo_stack.append(current)
         self.layers, self.layer_opacities, self.layer_names, self.layer_visible, self.active_layer_index=self.undo_stack.pop()
+        self.commit_transform()
         self.update()
         return True
 
@@ -857,6 +858,7 @@ class CanvasWidget(QWidget):
         )
         self.undo_stack.append(current)
         self.layers, self.layer_opacities, self.layer_names, self.layer_visible, self.active_layer_index=self.redo_stack.pop()
+        self.commit_transform()
         self.update()
         return True
 
@@ -893,6 +895,8 @@ class CanvasWidget(QWidget):
             loaded_vis.append(item.get("visible", True))
         if loaded_layers:
             self.layers=loaded_layers
+            self.base_canvas_size=loaded_layers[0].size()
+            self.set_zoom(self.zoom_factor)
             self.layer_opacities=loaded_opacities
             self.layer_names=loaded_names
             self.layer_visible=loaded_vis
@@ -911,6 +915,7 @@ class CanvasWidget(QWidget):
         self.lasso_floating=None
         self.lasso_offset=QPoint()
         self.lasso_dragging=False
+        self.commit_transform()
         self.update()
 
     def apply_transform(self, angle_delta=0, scale_val=None, flip_h=False, flip_v=False):
@@ -995,7 +1000,7 @@ class CanvasWidget(QWidget):
         new_layer=QImage(self.base_canvas_size, QImage.Format_ARGB32)
         new_layer.fill(Qt.transparent)
         p=QPainter(new_layer)
-        p.drawImage((self.width()-scaled.width())//2, (self.height()-scaled.height())//2, scaled)
+        p.drawImage((self.base_canvas_size.width()-scaled.width())//2, (self.base_canvas_size.height()-scaled.height())//2, scaled)
         p.end()
         self.layers.append(new_layer)
         self.layer_opacities.append(1.0)
