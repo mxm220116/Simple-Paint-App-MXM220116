@@ -252,7 +252,7 @@ class AeroAquariumOverlay(QWidget):
         return None
 
     def mouseMoveEvent(self, event):
-        self.mouse_pos=event.pos()
+        self.mouse_pos=self._canvas_pos(event.pos())
         if not self._hit_entity(event.pos()):
             event.ignore()
 
@@ -294,6 +294,8 @@ class AeroAquariumOverlay(QWidget):
 class CanvasWidget(QWidget):
     def __init__(self, width=800, height=600, on_color_picked=None):
         super().__init__()
+        self.base_canvas_size=QSize(width, height)
+        self.zoom_factor=1.0
         self.setFixedSize(width, height)
         self.on_color_picked=on_color_picked
 
@@ -302,13 +304,13 @@ class CanvasWidget(QWidget):
         self.active_layer_index=0
 
         #create base/canvas background (solid white at 100% opacity)
-        drawing_layer=QImage(self.size(), QImage.Format_ARGB32)
+        drawing_layer=QImage(self.base_canvas_size, QImage.Format_ARGB32)
         drawing_layer.fill(Qt.white)
         self.layers.append(drawing_layer)
         self.layer_opacities.append(1.0)
 
         #create transparent drawing layer 1 on top of the base
-        drawing_layer=QImage(self.size(), QImage.Format_ARGB32)
+        drawing_layer=QImage(self.base_canvas_size, QImage.Format_ARGB32)
         drawing_layer.fill(Qt.transparent)
         self.layers.append(drawing_layer)
         self.layer_opacities.append(1.0)
@@ -366,6 +368,41 @@ class CanvasWidget(QWidget):
         self.transform_scale=1.0
         self.transform_base_img=None
 
+    def set_zoom(self, factor):
+        self.zoom_factor=max(0.5, min(4.0, factor))
+        self.setFixedSize(
+            int(self.base_canvas_size.width()*self.zoom_factor),
+            int(self.base_canvas_size.height()*self.zoom_factor)
+        )
+        self.update()
+
+    def _canvas_pos(self, event_pos):
+        return QPoint(
+            int(round(event_pos.x()/self.zoom_factor)),
+            int(round(event_pos.y()/self.zoom_factor))
+        )
+
+    def resize_canvas(self, new_size, scale_contents=True):
+        if new_size==self.base_canvas_size:
+            return
+        self.commit_lasso()
+        self.commit_transform()
+        self.save_undo_state()
+        new_layers=[]
+        for idx, layer in enumerate(self.layers):
+            target=QImage(new_size, QImage.Format_ARGB32)
+            target.fill(Qt.white if idx==0 else Qt.transparent)
+            p=QPainter(target)
+            p.setRenderHint(QPainter.SmoothPixmapTransform, True)
+            if scale_contents:
+                p.drawImage(QRect(QPoint(0, 0), new_size), layer)
+            else:
+                p.drawImage(0, 0, layer)
+            p.end()
+            new_layers.append(target)
+        self.layers=new_layers
+        self.base_canvas_size=QSize(new_size)
+        self.set_zoom(self.zoom_factor)
 
     def set_active_layer_opacity(self, opacity_float):
         self.layer_opacities[self.active_layer_index]=opacity_float
@@ -373,17 +410,17 @@ class CanvasWidget(QWidget):
 
     def add_layer(self):
         #adds new transparent layer to the top of the stack
-        new_layer=QImage(self.size(), QImage.Format_ARGB32)
+        new_layer=QImage(self.base_canvas_size, QImage.Format_ARGB32)
         new_layer.fill(Qt.transparent)
         self.layers.append(new_layer)
         self.layer_opacities.append(1.0)
         self.active_layer_index=len(self.layers)-1
         self.update()
 
-    def pick_color_at(self, pos):
+    def pick_color_at(self, pos, use_secondary=False):
         if not self.rect().contains(pos):
             return
-        composite=QImage(self.size(), QImage.Format_ARGB32)
+        composite=QImage(self.base_canvas_size, QImage.Format_ARGB32)
         painter=QPainter(composite)
         for layer, opacity, visible in zip(self.layers, self.layer_opacities, self.layer_visible):
             if not visible:
@@ -393,7 +430,11 @@ class CanvasWidget(QWidget):
         painter.end()
 
         picked=QColor(composite.pixel(pos))
-        self.active_draw_color=picked
+        if use_secondary:
+            self.secondary_color=picked
+        else:
+            self.brush_color=picked
+            
         if self.on_color_picked:
             self.on_color_picked(picked)
 
@@ -557,7 +598,7 @@ class CanvasWidget(QWidget):
         
         is_right=(event.button()==Qt.RightButton)
         self.active_draw_color=self.secondary_color if is_right else self.brush_color
-        pos=event.pos()
+        pos=self._canvas_pos(event.pos())
 
         if self.current_tool=="move":
           if self.lasso_floating is not None:
@@ -626,7 +667,7 @@ class CanvasWidget(QWidget):
             self.draw_freehand_step(pos)
 
     def mouseMoveEvent(self, event):
-        pos=event.pos()
+        pos=self._canvas_pos(event.pos())
         if self.current_tool=="move":
           if self.lasso_dragging:
               self.lasso_offset+=(pos-self.lasso_drag_start)
@@ -654,20 +695,22 @@ class CanvasWidget(QWidget):
 
         if not ((event.buttons()&(Qt.LeftButton | Qt.RightButton)) and self.drawing):
             return
-        self.current_point=event.pos()
+        self.current_point=pos
         if self.current_tool in ("pencil", "brush", "spray", "eraser"):
-            self.draw_freehand_step(event.pos())
+            self.draw_freehand_step(pos)
         else:
             self.update()
  
     def mouseReleaseEvent(self, event):
+        pos=self._canvas_pos(event.pos())
+
         if event.button() not in (Qt.LeftButton, Qt.RightButton):
             return
         if self.current_tool=="move":
           if self.lasso_dragging:
               self.lasso_dragging=False
           elif self.layer_moving:
-              shifted=QImage(self.size(), QImage.Format_ARGB32)
+              shifted=QImage(self.base_canvas_size, QImage.Format_ARGB32)
               shifted.fill(Qt.white if self.active_layer_index==0 else Qt.transparent)
               p=QPainter(shifted)
               p.drawImage(self.layer_move_offset, self.layers[self.active_layer_index])
@@ -691,7 +734,7 @@ class CanvasWidget(QWidget):
                 self.lasso_path=path
 
                 active_img=self.layers[self.active_layer_index]
-                cutout=QImage(self.size(), QImage.Format_ARGB32)
+                cutout=QImage(self.base_canvas_size, QImage.Format_ARGB32)
                 cutout.fill(Qt.transparent)
                 p_cut=QPainter(cutout)
                 p_cut.setClipPath(path)
@@ -713,11 +756,11 @@ class CanvasWidget(QWidget):
         if self.drawing:
             if self.current_tool in ("line", "rect", "ellipse", "star", "round_rect", "triangle"):
                 painter=QPainter(self.layers[self.active_layer_index])
-                self.draw_shape(painter, self.start_point, event.pos())
+                self.draw_shape(painter, self.start_point, pos)
                 painter.end()
             elif self.current_tool=="curve":
                 if self.curve_stage==1:
-                    self.curve_end=event.pos()
+                    self.curve_end=pos
                     self.curve_control=QPoint(
                         (self.curve_start.x()+self.curve_end.x())//2,
                         (self.curve_start.y()+self.curve_end.y())//2
@@ -727,7 +770,7 @@ class CanvasWidget(QWidget):
                     painter=QPainter(self.layers[self.active_layer_index])
                     painter.setPen(QPen(self.active_draw_color, self.brush_size, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
                     path=QPainterPath(self.curve_start)
-                    path.quadTo(event.pos(), self.curve_end)
+                    path.quadTo(pos, self.curve_end)
                     painter.drawPath(path)
                     painter.end()
                     self.curve_stage=0
@@ -742,6 +785,7 @@ class CanvasWidget(QWidget):
     #compositing layers
     def paintEvent(self, event):
         canvas_painter=QPainter(self)
+        canvas_painter.scale(self.zoom_factor, self.zoom_factor)
         for idx, (layer, opacity, visible) in enumerate(zip(self.layers, self.layer_opacities, self.layer_visible)):
             if not visible:
                 continue
@@ -896,7 +940,7 @@ class CanvasWidget(QWidget):
         t.translate(-cx, -cy)
 
         if self.lasso_floating is not None:
-            result=QImage(self.size(), QImage.Format_ARGB32)
+            result=QImage(self.base_canvas_size, QImage.Format_ARGB32)
             result.fill(Qt.transparent)
             p=QPainter(result)
             p.setRenderHint(QPainter.SmoothPixmapTransform)
@@ -905,7 +949,7 @@ class CanvasWidget(QWidget):
             p.end()
             self.lasso_floating=result
         else:
-            result=QImage(self.size(), QImage.Format_ARGB32)
+            result=QImage(self.base_canvas_size, QImage.Format_ARGB32)
             result.fill(Qt.white if self.active_layer_index==0 else Qt.transparent)
             p=QPainter(result)
             p.setRenderHint(QPainter.SmoothPixmapTransform)
@@ -930,12 +974,12 @@ class CanvasWidget(QWidget):
         self.poly_points=[]
         self.update()
 
-    def export_image(self, file_path):
-        composite=QImage(self.size(), QImage.Format_ARGB32)
-        composite.fill(Qt.white)
+    def export_image(self, file_path, transparent_bg=False):
+        composite=QImage(self.base_canvas_size, QImage.Format_ARGB32)
+        composite.fill(Qt.transparent if transparent_bg else Qt.white)
         painter=QPainter(composite)
-        for layer, opacity, visible in zip(self.layers, self.layer_opacities, self.layer_visible):
-            if not visible:
+        for idx, (layer, opacity, visible) in enumerate(zip(self.layers, self.layer_opacities, self.layer_visible)):
+            if not visible or (transparent_bg and idx==0):
                 continue
             painter.setOpacity(opacity)
             painter.drawImage(0, 0, layer)
@@ -947,8 +991,8 @@ class CanvasWidget(QWidget):
         if img.isNull(): return False
         self.commit_lasso()
         self.save_undo_state()
-        scaled=img.convertToFormat(QImage.Format_ARGB32).scaled(self.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation)
-        new_layer=QImage(self.size(), QImage.Format_ARGB32)
+        scaled=img.convertToFormat(QImage.Format_ARGB32).scaled(self.base_canvas_size, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        new_layer=QImage(self.base_canvas_size, QImage.Format_ARGB32)
         new_layer.fill(Qt.transparent)
         p=QPainter(new_layer)
         p.drawImage((self.width()-scaled.width())//2, (self.height()-scaled.height())//2, scaled)
@@ -964,7 +1008,7 @@ class CanvasWidget(QWidget):
     def copy_selection_to_clipboard(self):
         cb=QApplication.clipboard()
         if self.lasso_floating is not None:
-            out=QImage(self.size(), QImage.Format_ARGB32)
+            out=QImage(self.base_canvas_size, QImage.Format_ARGB32)
             out.fill(Qt.transparent)
             p=QPainter(out)
             p.drawImage(self.lasso_offset, self.lasso_floating)
@@ -980,8 +1024,8 @@ class CanvasWidget(QWidget):
         self.commit_lasso()
         self.save_undo_state()
         pasted=img.convertToFormat(QImage.Format_ARGB32)
-        if pasted.size()!=self.size():
-            pasted=pasted.scaled(self.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        if pasted.size()!=self.base_canvas_size:
+            pasted=pasted.scaled(self.base_canvas_size, Qt.KeepAspectRatio, Qt.SmoothTransformation)
         self.lasso_floating=pasted
         self.lasso_offset=QPoint(18, 18)
         path=QPainterPath()
@@ -1119,8 +1163,6 @@ class FunPadWindow(QMainWindow):
         tool_panel.addLayout(color_box)
         QShortcut(QKeySequence("X"), self, self.swap_colors)
 
-        #not used anymore? maybe some? still need to debug
-        #self.setCentralWidget(self.canvas)
 
         self.size_label=QLabel("Brush Size: 4px")
         self.size_slider=QSlider(Qt.Horizontal)
@@ -1145,6 +1187,17 @@ class FunPadWindow(QMainWindow):
         self.opacity_slider.valueChanged.connect(self.change_layer_opacity)
         tool_panel.addWidget(self.opacity_label)
         tool_panel.addWidget(self.opacity_slider)
+        zoom_row=QHBoxLayout()
+        zoom_out_btn=QPushButton("−")
+        zoom_out_btn.clicked.connect(lambda: self.set_canvas_zoom(self.canvas.zoom_factor-0.25))
+        self.zoom_reset_btn=QPushButton("100%")
+        self.zoom_reset_btn.clicked.connect(lambda: self.set_canvas_zoom(1.0))
+        zoom_in_btn=QPushButton("+")
+        zoom_in_btn.clicked.connect(lambda: self.set_canvas_zoom(self.canvas.zoom_factor+0.25))
+        zoom_row.addWidget(zoom_out_btn)
+        zoom_row.addWidget(self.zoom_reset_btn)
+        zoom_row.addWidget(zoom_in_btn)
+        tool_panel.addLayout(zoom_row)
         tool_panel.addStretch()
 
         right_panel=QVBoxLayout()
@@ -1198,6 +1251,8 @@ class FunPadWindow(QMainWindow):
         import_btn.clicked.connect(self.import_artwork)
         right_panel.addWidget(import_btn)
         export_btn=QPushButton("💾 Export Image")
+        export_btn.clicked.connect(self.export_artwork)
+        right_panel.addWidget(export_btn)
 
         self.canvas=CanvasWidget(800, 600, on_color_picked=self.update_color_button_style)
         self.update_color_button_style(self.canvas.brush_color)
@@ -1205,9 +1260,14 @@ class FunPadWindow(QMainWindow):
         QShortcut(QKeySequence("Return"), self, self.canvas.finish_polygon)
         QShortcut(QKeySequence("Escape"), self, self.canvas.commit_lasso)
 
+        self.scroll_area=QScrollArea()
+        self.scroll_area.setWidget(self.canvas)
+        self.scroll_area.setAlignment(Qt.AlignCenter)
+
         workspace_layout.addLayout(tool_panel)
-        workspace_layout.addWidget(self.canvas)
+        workspace_layout.addWidget(self.scroll_area, stretch=1)
         workspace_layout.addLayout(right_panel)
+
         main_layout.addLayout(workspace_layout)
 
         central_widget.setLayout(main_layout)
@@ -1370,6 +1430,18 @@ class FunPadWindow(QMainWindow):
             ))
             self.tool_options_layout.addWidget(scale_lbl)
             self.tool_options_layout.addWidget(scale_sl)
+    def set_canvas_zoom(self, factor):
+        self.canvas.set_zoom(factor)
+        self.zoom_reset_btn.setText(f"{int(round(self.canvas.zoom_factor*100))}%")
+
+    def wheelEvent(self, event):
+        if event.modifiers() & Qt.ControlModifier:
+            step=0.25 if event.angleDelta().y()>0 else -0.25
+            self.set_canvas_zoom(self.canvas.zoom_factor+step)
+            event.accept()
+        else:
+            super().wheelEvent(event)
+    
 
     def update_color_button_style(self, _color=None):
         for btn, col in [(self.primary_color_btn, self.canvas.brush_color), (self.secondary_color_btn, self.canvas.secondary_color)]:
@@ -1500,14 +1572,15 @@ class FunPadWindow(QMainWindow):
     def export_artwork(self):
       self.canvas.commit_lasso()
       self.play_sfx("open menu.wav")
-      file_path, _=QFileDialog.getSaveFileName(
+      file_path, selected_filter=QFileDialog.getSaveFileName(
           self, "Export Artwork", os.path.join(self.base_dir, "funpad_art.png"),
-          "PNG Image (*.png);;JPEG Image (*.jpg *.jpeg)"
+          "PNG Image (*.png);;Transparent PNG (*.png);;JPEG Image (*.jpg *.jpeg)"
       )
       if file_path:
-          if self.canvas.export_image(file_path):
-              self.play_sfx("saved.wav")
-              QMessageBox.information(self, "Exported!", f"Saved artwork to:\n{file_path}")
+          transparent=("Transparent PNG" in selected_filter)
+          if self.canvas.export_image(file_path, transparent_bg=transparent):
+                self.play_sfx("saved.wav")
+                QMessageBox.information(self, "Exported!", f"Saved artwork to:\n{file_path}")
       else:
           self.play_sfx("close menu.wav")
 
