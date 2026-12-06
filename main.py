@@ -61,6 +61,12 @@ from PyQt5.QtMultimedia import QSoundEffect, QMediaPlayer, QMediaPlaylist, QMedi
     # https://doc.qt.io/qt-5/qlineargradient.html
     # https://doc.qt.io/qt-5/qsoundeffect.html#setVolume
     # https://doc.qt.io/qt-5/qabstractslider.html#valueChanged
+    # https://doc.qt.io/qt-5/qsize.html
+    # https://doc.qt.io/qt-5/qpainterpath.html#united
+    # https://doc.qt.io/qt-5/qpainterpath.html#addRoundedRect
+    # https://doc.qt.io/qt-5/stylesheet-syntax.html
+    # https://doc.qt.io/qt-5/qobject.html#setObjectName
+    # https://doc.qt.io/qt-5/qwidget.html#resizeEvent
 
 
 THEMES={
@@ -140,6 +146,11 @@ def create_aero_icon(kind, accent="#0077b6"):
         path=QPainterPath(QPointF(8, 19))
         path.quadTo(QPointF(14, 5), QPointF(20, 18))
         p.drawPath(path)
+    elif kind=="sticker":
+        p.setBrush(QColor("#72efdd"))
+        p.drawEllipse(7, 8, 10, 10)
+        p.setBrush(QColor("#ffd166"))
+        p.drawEllipse(15, 13, 6, 6)
     p.end()
     return QIcon(pm)
 
@@ -1265,6 +1276,8 @@ class FunPadWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("FunPad!")
+        self.setCursor(create_retro_cursor())
+        self.current_theme="Aqua Aero"
         self.base_dir=os.path.dirname(os.path.abspath(__file__))
 
         self.sfx_volume=0.55
@@ -1277,6 +1290,7 @@ class FunPadWindow(QMainWindow):
         self.is_single_loop=False
 
         central_widget=QWidget()
+        central_widget.setObjectName("central")
         main_layout=QVBoxLayout()
 
         music_bar=QHBoxLayout()
@@ -1325,6 +1339,11 @@ class FunPadWindow(QMainWindow):
         music_bar.addWidget(QLabel("SFX:"))
         music_bar.addWidget(self.sfx_slider)
 
+        music_bar.addWidget(QLabel("Theme:"))
+        self.theme_combo=QComboBox()
+        self.theme_combo.addItems(list(THEMES.keys()))
+        self.theme_combo.currentTextChanged.connect(self.apply_theme)
+        music_bar.addWidget(self.theme_combo)
         main_layout.addLayout(music_bar)
 
         workspace_layout=QHBoxLayout()
@@ -1354,7 +1373,9 @@ class FunPadWindow(QMainWindow):
             
         ]
         for idx, (key, glyph, tooltip, sfx_name) in enumerate(tool_defs):
-            btn=QPushButton(glyph)
+            btn=QPushButton()
+            btn.setIcon(create_aero_icon(key))
+            btn.setIconSize(QSize(24, 24))
             btn.setToolTip(tooltip)
             btn.setCheckable(True)
             btn.clicked.connect(lambda checked, k=key, s=sfx_name: self.select_tool(k, s))
@@ -1501,7 +1522,51 @@ class FunPadWindow(QMainWindow):
         self.init_background_music()
         self.canvas.load_session(os.path.join(self.base_dir, "autosave"))
         self.refresh_layer_list()
-    
+
+        self.apply_theme(self.current_theme)
+        self.aquarium=AeroAquariumOverlay(self, on_bubble_pop=lambda: self.play_sfx("pop.wav"))
+        self.aquarium.setGeometry(self.rect())
+        self.aquarium.raise_()
+
+    def apply_theme(self, theme_name):
+        self.current_theme=theme_name
+        t=THEMES[theme_name]
+        self.now_playing_label.setStyleSheet(f"font-weight: bold; color: {t['text']};")
+        for key, btn in self.tool_buttons.items():
+            btn.setIcon(create_aero_icon(key, t["accent"]))
+        self.setStyleSheet(f"""
+            QMainWindow, QWidget#central {{
+                background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 {t['bg_top']}, stop:1 {t['bg_bot']});
+                color: {t['text']};
+                font-family: "Trebuchet MS", "Segoe UI", sans-serif;
+            }}
+            QPushButton {{
+                background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 {t['btn_top']}, stop:1 {t['btn_bot']});
+                border: 1px solid {t['border']};
+                border-radius: 6px;
+                padding: 5px 8px;
+                color: {t['text']};
+                font-weight: bold;
+            }}
+            QPushButton:hover {{
+                border: 2px solid {t['accent']};
+            }}
+            QPushButton:checked {{
+                background: {t['accent']};
+                color: white;
+            }}
+            QListWidget, QComboBox, QScrollArea {{
+                background-color: {t['panel']};
+                border: 1px solid {t['border']};
+                border-radius: 6px;
+            }}
+        """)
+        self.update_color_button_style()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if hasattr(self, "aquarium"):
+            self.aquarium.setGeometry(self.rect())
 
     def load_sfx_bank(self):
         sfx_folder=os.path.join(self.base_dir, "sound", "sfx")
