@@ -832,6 +832,7 @@ class CanvasWidget(QWidget):
             self.pick_color_at(pos, use_secondary=is_right)
             return
         if self.current_tool=="bucket":
+            self.save_undo_state()
             self.flood_fill(pos)
             return
         if self.current_tool=="sticker":
@@ -865,7 +866,6 @@ class CanvasWidget(QWidget):
                 self.lasso_drag_start=pos
             else:
                 self.commit_lasso()
-                self.save_undo_state()
                 self.lasso_points=[pos]
                 self.drawing=True
             self.update()
@@ -952,6 +952,7 @@ class CanvasWidget(QWidget):
                 self.update()
                 return
             if self.drawing and len(self.lasso_points)>=3:
+                self.save_undo_state()
                 path=QPainterPath(QPointF(self.lasso_points[0]))
                 for pt in self.lasso_points[1:]:
                     path.lineTo(QPointF(pt))
