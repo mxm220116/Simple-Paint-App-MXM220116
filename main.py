@@ -682,6 +682,16 @@ class CanvasWidget(QWidget):
             painter.setPen(pen)
             painter.setBrush(Qt.NoBrush)
 
+    def delete_lasso_selection(self):
+        if self.lasso_floating is not None:
+            self.lasso_points=[]
+            self.lasso_path=None
+            self.lasso_floating=None
+            self.lasso_offset=QPoint()
+            self.lasso_dragging=False
+            self.commit_transform()
+            self.update()
+    
     def flood_fill(self, start_pos):
         if not QRect(QPoint(0, 0), self.base_canvas_size).contains(start_pos):
             return
@@ -1287,6 +1297,66 @@ class CanvasWidget(QWidget):
             painter.drawText(pos, text)
 
 
+class WavyMusicLabel(QWidget):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.text="♫ Loading soundtrack..."
+        self.color=QColor("#004e7c")
+        self.phase=0.0
+        self.scroll_x=0.0
+        self.setMinimumHeight(28)
+        self.timer=QTimer(self)
+        self.timer.timeout.connect(self._step)
+        self.timer.start(45)
+
+    def setText(self, text):
+        self.text=text
+        self.scroll_x=0.0
+        self.update()
+
+    def setColor(self, hex_color):
+        self.color=QColor(hex_color)
+        self.update()
+
+    def _step(self):
+        self.phase=(self.phase+0.18)%(2*math.pi)
+        font=QFont("Trebuchet MS", 10, QFont.Bold)
+        fm=QFontMetrics(font)
+        text_w=fm.horizontalAdvance(self.text)
+        if text_w>self.width()-8:
+            gap=40
+            self.scroll_x=(self.scroll_x+1.2)%(text_w+gap)
+        else:
+            self.scroll_x=0.0
+        self.update()
+
+    def paintEvent(self, event):
+        p=QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setClipRect(self.rect())
+        font=QFont("Trebuchet MS", 10, QFont.Bold)
+        p.setFont(font)
+        fm=QFontMetrics(font)
+        p.setPen(self.color)
+        base_y=(self.height()+fm.ascent()-fm.descent())//2
+        text_w=fm.horizontalAdvance(self.text)
+        needs_scroll=text_w>self.width()-8
+
+        offsets=[4.0-self.scroll_x]
+        if needs_scroll:
+            offsets.append(4.0-self.scroll_x+text_w+40)
+
+        for start_x in offsets:
+            x=start_x
+            for i, ch in enumerate(self.text):
+                cw=fm.horizontalAdvance(ch)
+                if x+cw>=0 and x<=self.width():
+                    y_off=int(math.sin(self.phase+i*0.45)*3.0)
+                    p.drawText(int(x), base_y+y_off, ch)
+                x+=cw
+        p.end()
+
+
 #program window
 class FunPadWindow(QMainWindow):
     def __init__(self):
@@ -1310,8 +1380,7 @@ class FunPadWindow(QMainWindow):
         main_layout=QVBoxLayout()
 
         music_bar=QHBoxLayout()
-        self.now_playing_label=QLabel("♫ Loading soundtrack...")
-        self.now_playing_label.setStyleSheet("font-weight: bold; color: #004e7c;")
+        self.now_playing_label=WavyMusicLabel()
         music_bar.addWidget(self.now_playing_label, stretch=1)
 
         self.prev_btn=QPushButton("⏮")
@@ -1523,6 +1592,8 @@ class FunPadWindow(QMainWindow):
 
         QShortcut(QKeySequence("Return"), self, self.canvas.finish_polygon)
         QShortcut(QKeySequence("Escape"), self, self.canvas.commit_lasso)
+        QShortcut(QKeySequence("Delete"), self, self.canvas.delete_lasso_selection)
+
 
         self.scroll_area=QScrollArea()
         self.scroll_area.setWidget(self.canvas)
@@ -1550,6 +1621,8 @@ class FunPadWindow(QMainWindow):
     def apply_theme(self, theme_name):
         self.current_theme=theme_name
         t=THEMES[theme_name]
+        self.now_playing_label.setColor(t["text"])
+
         self.now_playing_label.setStyleSheet(f"font-weight: bold; color: {t['text']};")
         for key, btn in self.tool_buttons.items():
             btn.setIcon(create_aero_icon(key, t["accent"]))
