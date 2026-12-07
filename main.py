@@ -21,54 +21,6 @@ from PyQt5.QtGui import (
 from PyQt5.QtCore import Qt, QPoint, QPointF, QRect, QRectF, QUrl, QSize, QTimer
 from PyQt5.QtMultimedia import QSoundEffect, QMediaPlayer, QMediaPlaylist, QMediaContent
 
-# PHASE 3: fixing ui and adding any additional tools
-# using the following references (will update as i work):
-    # https://www.pythonguis.com/tutorials/pyqt6-bitmap-graphics/
-    # https://www.geeksforgeeks.org/python/pyqt5-create-paint-application/
-    # https://www.youtube.com/watch?v=Mu1qi5kswxc
-    # https://doc.qt.io/qt-5/qpainter.html#CompositionMode-enum
-    # https://doc.qt.io/qt-5/qpainter.html#setOpacity
-    # https://doc.qt.io/qt-5/qsoundeffect.html
-    # https://www.pythonguis.com/tutorials/pyqt-dialogs/
-    # https://doc.qt.io/archives/qt-5.15/qmediaplaylist.html
-    # https://doc.qt.io/qt-5/qmediaplayer.html
-    # https://doc.qt.io/qt-5/qpainter.html#drawPolygon
-    # https://doc.qt.io/qt-5/qpainterpath.html#quadTo
-    # https://www.pythonguis.com/tutorials/pyqt-dialogs
-    # https://doc.qt.io/qt-5/qmessagebox.html
-    # https://doc.qt.io/qt-5/qshortcut.html
-    # https://doc.qt.io/qt-5/qimage.html#save
-    # https://doc.qt.io/qt-5/qpainter.html#drawText
-    # https://doc.qt.io/qt-5/qfont.html
-    # https://doc.qt.io/qt-5/qfiledialog.html#getSaveFileName
-    # https://doc.qt.io/qt-5/qpainter.html#setClipPath
-    # https://doc.qt.io/qt-5/qclipboard.html
-    # https://doc.qt.io/qt-5/qfiledialog.html#getOpenFileName
-    # https://doc.qt.io/qt-5/qicon.html
-    # https://doc.qt.io/qt-5/qcursor.html
-    # https://doc.qt.io/qt-5/qtimer.html
-    # https://doc.qt.io/qt-5/qradialgradient.html
-    # https://doc.qt.io/qt-5/qscrollarea.html
-    # https://doc.qt.io/qt-5/qspinbox.html#valueChanged
-    # https://doc.qt.io/qt-5/qdialogbuttonbox.html#StandardButton-enum
-    # https://doc.qt.io/qt-5/qsize.htm
-    # https://doc.qt.io/qt-5/qpainter.html#drawText-10
-    # https://doc.qt.io/qt-5/qlayout.html#takeAt
-    # https://www.pythonguis.com/tutorials/pyqt-layouts/
-    # https://www.pythonguis.com/tutorials/pyqt-bitmap-graphics/
-    # https://zetcode.com/gui/pyqt5/painting/
-    # https://doc.qt.io/qt-5/qpainterpath.html#simplified
-    # https://doc.qt.io/qt-5/qlineargradient.html
-    # https://doc.qt.io/qt-5/qsoundeffect.html#setVolume
-    # https://doc.qt.io/qt-5/qabstractslider.html#valueChanged
-    # https://doc.qt.io/qt-5/qsize.html
-    # https://doc.qt.io/qt-5/qpainterpath.html#united
-    # https://doc.qt.io/qt-5/qpainterpath.html#addRoundedRect
-    # https://doc.qt.io/qt-5/stylesheet-syntax.html
-    # https://doc.qt.io/qt-5/qobject.html#setObjectName
-    # https://doc.qt.io/qt-5/qwidget.html#resizeEvent
-    # https://doc.qt.io/qt-5/qt.html#WidgetAttribute-enum
-
 
 THEMES={
     "Aqua Aero": {"bg_top": "#d8f3ff", "bg_bot": "#89d4ff", "panel": "rgba(255, 255, 255, 195)", "border": "#38a3d1", "btn_top": "#ffffff", "btn_bot": "#bce8ff", "accent": "#0077b6", "text": "#003554"},
@@ -80,7 +32,7 @@ THEMES={
 STICKER_CATEGORIES={
     "Aero Dream": [("bubble", "Bubble"), ("fish", "Tropical Fish"), ("music", "Music Note"), ("sparkle", "Sparkle")],
     "Nature": [("flower", "Flower"), ("leaf", "Eco Leaf"), ("cloud", "Cloud"), ("star", "Star")],
-    "Fun & Retro": [("smile", "Smiley"), ("heart", "Heart"), ("cd", "Shiny CD"), ("custom_symbol", "4-Point Star")],
+    "Fun": [("smile", "Smiley"), ("heart", "Heart"), ("cd", "Shiny CD"), ("custom_symbol", "4-Point Star")],
 }
 
 def create_aero_icon(kind, accent="#0077b6"):
@@ -507,7 +459,7 @@ def draw_sticker_graphic(painter, center, size, kind, accent=QColor("#00bbf9")):
     painter.restore()
 
 class CanvasWidget(QWidget):
-    def __init__(self, width=800, height=600, on_color_picked=None):
+    def __init__(self, width=800, height=600, on_color_picked=None, on_selection_action=None):
         super().__init__()
         self.base_canvas_size=QSize(width, height)
         self.zoom_factor=1.0
@@ -558,6 +510,8 @@ class CanvasWidget(QWidget):
         self.line_cap="round"
         self.shape_mode="outline"
         self.active_sticker="bubble"
+        self.sticker_mode="stamp"
+        self.last_sticker_pos=None
 
         #curves
         self.curve_stage=0
@@ -583,6 +537,9 @@ class CanvasWidget(QWidget):
         self.transform_angle=0
         self.transform_scale=1.0
         self.transform_base_img=None
+        self.transform_layer_snapshot=None
+        self.on_selection_action=on_selection_action
+        self._init_floating_selection_bar()
 
     def set_zoom(self, factor):
         self.zoom_factor=max(0.5, min(4.0, factor))
@@ -830,6 +787,15 @@ class CanvasWidget(QWidget):
             br=QPoint(rect.right(), rect.bottom())
             painter.drawPolygon(QPolygon([top, bl, br]))
 
+    def _stamp_sticker_at(self, pos):
+        painter=QPainter(self.layers[self.active_layer_index])
+        painter.setOpacity(self.tool_opacity)
+        stamp_px=max(28, self.brush_size*6)
+        draw_sticker_graphic(painter, pos, stamp_px, self.active_sticker, self.active_draw_color)
+        painter.end()
+        self.last_sticker_pos=pos
+        self.update()
+
     #mouse event tracking 
     def mousePressEvent(self, event):
         if self.current_tool not in ("lasso", "move") and self.lasso_floating is not None: 
@@ -865,12 +831,9 @@ class CanvasWidget(QWidget):
             return
         if self.current_tool=="sticker":
             self.save_undo_state()
-            painter=QPainter(self.layers[self.active_layer_index])
-            painter.setOpacity(self.tool_opacity)
-            stamp_px=max(28, self.brush_size*6)
-            draw_sticker_graphic(painter, pos, stamp_px, self.active_sticker, self.active_draw_color)
-            painter.end()
-            self.update()
+            self._stamp_sticker_at(pos)
+            if self.sticker_mode=="brush":
+                self.drawing=True
             return
         if self.current_tool=="text":
             dlg=TextToolDialog(self.active_draw_color, self)
@@ -949,6 +912,11 @@ class CanvasWidget(QWidget):
         if not ((event.buttons()&(Qt.LeftButton | Qt.RightButton)) and self.drawing):
             return
         self.current_point=pos
+        if self.current_tool=="sticker" and self.sticker_mode=="brush":
+            spacing=max(22, int(self.brush_size*4.5))
+            if self.last_sticker_pos is None or math.hypot(pos.x()-self.last_sticker_pos.x(), pos.y()-self.last_sticker_pos.y())>=spacing:
+                self._stamp_sticker_at(pos)
+            return
         if self.current_tool in ("pencil", "brush", "spray", "eraser"):
             self.draw_freehand_step(pos)
         else:
@@ -1069,6 +1037,8 @@ class CanvasWidget(QWidget):
         elif self.current_tool=="polygon" and self.poly_points:
             canvas_painter.setPen(QPen(self._apply_tool_alpha(self.active_draw_color), self.brush_size, self._get_line_pen_style(self.shape_line_style), Qt.RoundCap, Qt.RoundJoin))
             canvas_painter.drawPolyline(QPolygon(self.poly_points+[self.current_point]))
+        
+        self._update_floating_bar_position()
         canvas_painter.end()
 
     def save_undo_state(self):
@@ -1188,7 +1158,8 @@ class CanvasWidget(QWidget):
                 self.transform_base_img=self.lasso_floating.copy()
             else:
                 self.save_undo_state()
-                self.transform_base_img=self.layers[self.active_layer_index].copy()
+                self.transform_layer_snapshot=self.layers[self.active_layer_index].copy()
+                self.transform_base_img=self.transform_layer_snapshot.copy()
             self.transform_angle=0
             self.transform_scale=1.0
 
@@ -1201,7 +1172,12 @@ class CanvasWidget(QWidget):
             src=src.mirrored(flip_h, flip_v)
             self.transform_base_img=src
 
-        cx, cy=src.width()/2.0, src.height()/2.0
+        if self.lasso_floating is not None and self.lasso_path is not None:
+            rect=self.lasso_path.boundingRect()
+            cx, cy=rect.center().x(), rect.center().y()
+        else:
+            cx, cy=src.width()/2.0, src.height()/2.0
+
         t=QTransform()
         t.translate(cx, cy)
         t.rotate(self.transform_angle)
@@ -1230,8 +1206,87 @@ class CanvasWidget(QWidget):
 
     def commit_transform(self):
         self.transform_base_img=None
+        self.transform_layer_snapshot=None
         self.transform_angle=0
         self.transform_scale=1.0
+
+    def cancel_transform_or_lasso(self):
+        if self.lasso_floating is not None:
+            self.delete_lasso_selection()
+            return
+        if self.transform_layer_snapshot is not None:
+            self.layers[self.active_layer_index]=self.transform_layer_snapshot.copy()
+        self.layer_moving=False
+        self.layer_move_offset=QPoint()
+        self.commit_transform()
+        self.update()
+
+    def _init_floating_selection_bar(self):
+        self.selection_bar=QFrame(self)
+        self.selection_bar.setStyleSheet("""
+            QFrame {
+                background: rgba(255, 255, 255, 235);
+                border: 1.5px solid #0077b6;
+                border-radius: 8px;
+            }
+            QPushButton {
+                padding: 2px 6px;
+                font-size: 11px;
+                min-width: 24px;
+            }
+        """)
+        lay=QHBoxLayout(self.selection_bar)
+        lay.setContentsMargins(4, 3, 4, 3)
+        lay.setSpacing(3)
+
+        actions=[
+            ("↺", "Rotate 90° CCW", lambda: self.apply_transform(angle_delta=-90)),
+            ("↻", "Rotate 90° CW", lambda: self.apply_transform(angle_delta=90)),
+            ("−", "Shrink Selection (-15%)", lambda: self.apply_transform(scale_val=self.transform_scale*0.85)),
+            ("+", "Grow Selection (+15%)", lambda: self.apply_transform(scale_val=self.transform_scale*1.15)),
+            ("⇄", "Flip Horizontal", lambda: self.apply_transform(flip_h=True)),
+            ("⇅", "Flip Vertical", lambda: self.apply_transform(flip_v=True)),
+            ("✔", "Confirm Selection", self._confirm_floating_bar),
+            ("✖", "Delete Selection", self._cancel_floating_bar),
+        ]
+        for label, tip, fn in actions:
+            b=QPushButton(label)
+            b.setToolTip(tip)
+            b.clicked.connect(fn)
+            lay.addWidget(b)
+
+        self.selection_bar.adjustSize()
+        self.selection_bar.hide()
+
+    def _confirm_floating_bar(self):
+        self.commit_lasso()
+        if self.on_selection_action:
+            self.on_selection_action("confirm")
+
+    def _cancel_floating_bar(self):
+        self.delete_lasso_selection()
+        if self.on_selection_action:
+            self.on_selection_action("cancel")
+
+    def _update_floating_bar_position(self):
+        if self.lasso_floating is None or self.lasso_path is None:
+            self.selection_bar.hide()
+            return
+        self.selection_bar.adjustSize()
+        bounds=self.lasso_path.boundingRect().translated(self.lasso_offset)
+        bar_w, bar_h=self.selection_bar.width(), self.selection_bar.height()
+
+        x=int(bounds.right()*self.zoom_factor)+8
+        y=int(bounds.top()*self.zoom_factor)
+        if x+bar_w>self.width()-4:
+            x=max(4, int(bounds.left()*self.zoom_factor))
+            y=int(bounds.bottom()*self.zoom_factor)+8
+        if y+bar_h>self.height()-4:
+            y=max(4, int(bounds.top()*self.zoom_factor)-bar_h-8)
+
+        self.selection_bar.move(max(4, min(self.width()-bar_w-4, x)), max(4, min(self.height()-bar_h-4, y)))
+        self.selection_bar.show()
+        self.selection_bar.raise_()
 
     def finish_polygon(self):
         if len(self.poly_points)>=3:
@@ -1624,7 +1679,12 @@ class FunPadWindow(QMainWindow):
         export_btn.clicked.connect(self.export_artwork)
         right_panel.addWidget(export_btn)
 
-        self.canvas=CanvasWidget(800, 600, on_color_picked=self.update_color_button_style)
+        self.canvas=CanvasWidget(
+            800, 600,
+            on_color_picked=self.update_color_button_style,
+            on_selection_action=lambda kind: self.play_sfx("confirm success.wav" if kind=="confirm" else "close menu.wav")
+        )
+        
         self.update_color_button_style(self.canvas.brush_color)
 
         QShortcut(QKeySequence("Return"), self, self.canvas.finish_polygon)
@@ -1834,6 +1894,9 @@ class FunPadWindow(QMainWindow):
             add_combo("Border Style:", [("solid", "Solid"), ("dash", "Dashed"), ("dot", "Dotted"), ("dashdot", "Dash-Dot")],
                       self.canvas.shape_line_style, lambda v: setattr(self.canvas, "shape_line_style", v))
         elif tool_key=="sticker":
+            add_combo("Sticker Mode:", [("stamp", "Stamp"), ("brush", "Drag Brush")],
+                      self.canvas.sticker_mode, lambda v: setattr(self.canvas, "sticker_mode", v))
+
             self.tool_options_layout.addWidget(QLabel("Sticker Pack:"))
             cat_cb=QComboBox()
             cat_cb.addItems(list(STICKER_CATEGORIES.keys()))
@@ -1899,6 +1962,27 @@ class FunPadWindow(QMainWindow):
             ))
             self.tool_options_layout.addWidget(scale_lbl)
             self.tool_options_layout.addWidget(scale_sl)
+
+            self.tool_options_layout.addWidget(QLabel("Layer Transform:"))
+            confirm_row=QHBoxLayout()
+            ok_btn=QPushButton("✔ Apply")
+            ok_btn.setToolTip("Confirm Transform")
+            ok_btn.clicked.connect(lambda: (
+                self.canvas.commit_lasso(),
+                self.play_sfx("confirm success.wav"),
+                self.rebuild_tool_options(tool_key)
+            ))
+            cancel_btn=QPushButton("✖ Revert")
+            cancel_btn.setToolTip("Revert Transform")
+            cancel_btn.clicked.connect(lambda: (
+                self.canvas.cancel_transform_or_lasso(),
+                self.play_sfx("close menu.wav"),
+                self.rebuild_tool_options(tool_key)
+            ))
+            confirm_row.addWidget(ok_btn)
+            confirm_row.addWidget(cancel_btn)
+            self.tool_options_layout.addLayout(confirm_row)
+
     def set_canvas_zoom(self, factor):
         self.canvas.set_zoom(factor)
         self.zoom_reset_btn.setText(f"{int(round(self.canvas.zoom_factor*100))}%")
