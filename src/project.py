@@ -1447,7 +1447,7 @@ class FunPadWindow(QMainWindow):
         self.setWindowTitle("FunPad!")
         self.setCursor(create_retro_cursor())
         self.current_theme="Aqua Aero"
-        self.base_dir=os.path.dirname(os.path.abspath(__file__))
+        self.base_dir=os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
         self.sfx_volume=0.55
         self.sfx_muted=False
@@ -2185,8 +2185,11 @@ class FunPadWindow(QMainWindow):
             event.ignore()
 
 
-if __name__=="__main__":
+def main():
     app=QApplication(sys.argv)
     window=FunPadWindow()
     window.show()
     sys.exit(app.exec_())
+
+if __name__=="__main__":
+    main()

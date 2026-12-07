@@ -1,0 +1,5 @@
+autosave/
+__pycache__/
+*.pyc
+# Uncomment the line below if you do NOT want to upload your music/sfx audio files:
+# sound/

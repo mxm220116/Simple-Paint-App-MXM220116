@@ -1,6 +1,10 @@
-Simple-Paint-App-MXM220116
-
 # FunPad!
+
+## Demo
+Demo Video: <>
+
+## GitHub Repository
+GitHub Repo: https://github.com/mxm220116/Simple-Paint-App-MXM220116
 
 **FunPad!** is my take on a Frutiger Aero-themed drawing app, with my UI, SFX/music, tools and user experience heavily influenced by early 2000s software 
 like MS Paint and the Nintendo DSi Photo Editor, both of which brought lots of joy throughout my childhood. 
@@ -35,7 +39,15 @@ As it stands, it's functional and fits the theme I was going for, but I will mak
 
 1. Install PyQt5: `pip install PyQt5`
 2. Ensure the music and SFX files are properly inside `sound/music/` and `sound/sfx/` respectively. Alternatively, you can choose to include your own music, so long as you own all rights to it or do not plan to make any copyright material publicly available.
-3. Run the app: `python main.py`
+3. Switch to the `src` directory: `cd src`
+4. Run the app: `python project.py`
+
+## Repository Structure
+
+- **`src/project.py`:** Contains the full app with separated canvas rendering, layer compositing, undo/redo tools and lasso transformations (`CanvasWidget`) from the main window UI, themes and audio display (`FunPadWindow`), alongside helper dialogs (`TextToolDialog`, `CanvasSizeDialog`) and the transparent animated border overlay (`AeroAquariumOverlay`).
+- **`requirements.txt`:** Includes the third-party dependency (`PyQt5`) needed to run the app.
+- **`sound/music/` and `sound/sfx/`:** Stores the `.wav` background tracks and UI sound effects loaded at startup relative to the repository root.
+
 
 ## References and Attributions
 
