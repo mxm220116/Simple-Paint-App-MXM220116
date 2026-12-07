@@ -1474,11 +1474,11 @@ class FunPadWindow(QMainWindow):
         tool_panel.addLayout(self.tool_options_layout)
         
         color_box=QHBoxLayout()
-        self.primary_color_btn=QPushButton("1° Color")
+        self.primary_color_btn=QPushButton("Color 1")
         self.primary_color_btn.setToolTip("Primary Color (Left-Click)")
         self.primary_color_btn.clicked.connect(lambda: self.choose_color(secondary=False))
 
-        self.secondary_color_btn=QPushButton("2° Color")
+        self.secondary_color_btn=QPushButton("Color 2")
         self.secondary_color_btn.setToolTip("Secondary Color (Right-Click)")
         self.secondary_color_btn.clicked.connect(lambda: self.choose_color(secondary=True))
 
@@ -1879,7 +1879,7 @@ class FunPadWindow(QMainWindow):
         for btn, col in [(self.primary_color_btn, self.canvas.brush_color), (self.secondary_color_btn, self.canvas.secondary_color)]:
             text_color="white" if col.lightness()<128 else "black"
             btn.setStyleSheet(
-                f"background-color: {col.name()}; color: {text_color}; padding: 6px; font-weight: bold;"
+                f"background-color: {col.name()}; color: {text_color}; padding: 5px 2px; font-weight: bold;"
             )
 
     def choose_color(self, secondary=False):
