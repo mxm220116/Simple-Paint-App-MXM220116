@@ -11,7 +11,7 @@ from PyQt5.QtWidgets import (
     QPushButton, QSlider, QLabel, QColorDialog, QFrame, QGridLayout,
     QListWidget, QMessageBox, QShortcut, QDialog, QLineEdit,
     QFontComboBox, QSpinBox, QCheckBox, QDialogButtonBox, QFileDialog,
-    QComboBox, QScrollArea
+    QComboBox, QScrollArea, QInputDialog
 )
 from PyQt5.QtGui import (
     QImage, QPen, QPainter, QColor, QPolygonF, QPolygon, QPainterPath,
@@ -633,6 +633,21 @@ class CanvasWidget(QWidget):
         self.active_layer_index=len(self.layers)-1
         self.update()
 
+    def move_layer(self, direction):
+        #+1 moves layer up, -1 moves down
+        idx=self.active_layer_index
+        target=idx+direction
+        #keep index 0 locked at the bottom
+        if idx==0 or target<1 or target>=len(self.layers):
+            return False
+        self.commit_lasso()
+        self.save_undo_state()
+        for seq in (self.layers, self.layer_opacities, self.layer_names, self.layer_visible):
+            seq[idx], seq[target]=seq[target], seq[idx]
+        self.active_layer_index=target
+        self.update()
+        return True
+
     def pick_color_at(self, pos, use_secondary=False):
         if not QRect(QPoint(0, 0), self.base_canvas_size).contains(pos):
             return
@@ -825,6 +840,9 @@ class CanvasWidget(QWidget):
         is_right=(event.button()==Qt.RightButton)
         self.active_draw_color=self.secondary_color if is_right else self.brush_color
         pos=self._canvas_pos(event.pos())
+
+        if not self.layer_visible[self.active_layer_index] and self.current_tool!="dropper":
+            return
 
         if self.current_tool=="move":
           if self.lasso_floating is not None:
@@ -1078,6 +1096,11 @@ class CanvasWidget(QWidget):
         )
         self.redo_stack.append(current)
         self.layers, self.layer_opacities, self.layer_names, self.layer_visible, self.active_layer_index=self.undo_stack.pop()
+        self.lasso_points=[]
+        self.lasso_path=None
+        self.lasso_floating=None
+        self.lasso_offset=QPoint()
+        self.lasso_dragging=False
         self.commit_transform()
         self.update()
         return True
@@ -1094,6 +1117,11 @@ class CanvasWidget(QWidget):
         )
         self.undo_stack.append(current)
         self.layers, self.layer_opacities, self.layer_names, self.layer_visible, self.active_layer_index=self.redo_stack.pop()
+        self.lasso_points=[]
+        self.lasso_path=None
+        self.lasso_floating=None
+        self.lasso_offset=QPoint()
+        self.lasso_dragging=False
         self.commit_transform()
         self.update()
         return True
@@ -1551,15 +1579,18 @@ class FunPadWindow(QMainWindow):
 
         QShortcut(QKeySequence("Ctrl+Z"), self, self.handle_undo)
         QShortcut(QKeySequence("Ctrl+Y"), self, self.handle_redo)
+        QShortcut(QKeySequence("Ctrl+Shift+Z"), self, self.handle_redo)
         QShortcut(QKeySequence("Ctrl+C"), self, self.handle_copy)
         QShortcut(QKeySequence("Ctrl+V"), self, self.handle_paste)
+        QShortcut(QKeySequence("Ctrl+S"), self, self.export_artwork)
 
 
         right_panel.addWidget(QLabel("Layers (Top to Bottom):"))
 
         self.layer_list=QListWidget()
-        self.layer_list.setFixedWidth(160)
+        self.layer_list.setFixedWidth(165)
         self.layer_list.currentRowChanged.connect(self.on_layer_selected)
+        self.layer_list.itemDoubleClicked.connect(self.rename_active_layer)
         right_panel.addWidget(self.layer_list)
 
         layer_btns=QHBoxLayout()
@@ -1567,11 +1598,17 @@ class FunPadWindow(QMainWindow):
         add_layer_btn.clicked.connect(self.add_new_layer)
         del_layer_btn=QPushButton("- Del")
         del_layer_btn.clicked.connect(self.delete_active_layer)
-        vis_layer_btn=QPushButton("👁 Hide/Show")
+        vis_layer_btn=QPushButton("👁")
+        vis_layer_btn.setToolTip("Hide / Show Layer")
         vis_layer_btn.clicked.connect(self.toggle_layer_visibility)
-        layer_btns.addWidget(add_layer_btn)
-        layer_btns.addWidget(del_layer_btn)
-        layer_btns.addWidget(vis_layer_btn)
+        up_layer_btn=QPushButton("▲")
+        up_layer_btn.setToolTip("Move Layer Up")
+        up_layer_btn.clicked.connect(lambda: self.reorder_layer(1))
+        down_layer_btn=QPushButton("▼")
+        down_layer_btn.setToolTip("Move Layer Down")
+        down_layer_btn.clicked.connect(lambda: self.reorder_layer(-1))
+        for b in (add_layer_btn, del_layer_btn, vis_layer_btn, up_layer_btn, down_layer_btn):
+            layer_btns.addWidget(b)
         right_panel.addLayout(layer_btns)
 
         resize_btn=QPushButton("📐 Canvas Size")
@@ -1957,6 +1994,28 @@ class FunPadWindow(QMainWindow):
         self.canvas.layer_visible[idx]=not self.canvas.layer_visible[idx]
         self.canvas.update()
         self.refresh_layer_list()
+
+    def rename_active_layer(self, _item=None):
+        idx=self.canvas.active_layer_index
+        if idx==0:
+            return
+        self.play_sfx("open menu.wav")
+        current_name=self.canvas.layer_names[idx]
+        new_name, ok=QInputDialog.getText(
+            self, "Rename Layer", "Layer name:", text=current_name
+        )
+        if ok and new_name.strip():
+            self.canvas.save_undo_state()
+            self.canvas.layer_names[idx]=new_name.strip()[:20]
+            self.play_sfx("confirm success.wav")
+            self.refresh_layer_list()
+        else:
+            self.play_sfx("close menu.wav")
+
+    def reorder_layer(self, direction):
+        if self.canvas.move_layer(direction):
+            self.play_sfx("pop.wav")
+            self.refresh_layer_list()
 
     def handle_undo(self):
         if self.canvas.undo():
