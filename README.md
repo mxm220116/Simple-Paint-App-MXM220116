@@ -1,7 +1,7 @@
 # FunPad!
 
 ## Demo
-Demo Video: <>
+Demo Video: https://youtu.be/BVWo5YXIVVI
 
 ## GitHub Repository
 GitHub Repo: https://github.com/mxm220116/Simple-Paint-App-MXM220116

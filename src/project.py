@@ -54,9 +54,21 @@ def create_aero_icon(kind, accent="#0077b6"):
     if kind=="pencil":
         p.drawLine(8, 20, 19, 9)
     elif kind=="brush":
-        p.drawLine(9, 19, 18, 10)
+        p.setPen(QPen(QColor("#003554"), 1.6, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.setBrush(QColor("#ffb703"))
+        p.drawPolygon(QPolygonF([
+            QPointF(7, 20), QPointF(9, 21), QPointF(15, 14), QPointF(13, 13)
+        ]))
+        p.setBrush(QColor("#adb5bd"))
+        p.drawPolygon(QPolygonF([
+            QPointF(13, 13), QPointF(15, 14), QPointF(17, 12), QPointF(15, 11)
+        ]))
         p.setBrush(QColor(accent))
-        p.drawEllipse(16, 7, 5, 5)
+        bristle=QPainterPath(QPointF(15, 11))
+        bristle.quadTo(QPointF(17, 7), QPointF(21, 7))
+        bristle.quadTo(QPointF(21, 11), QPointF(17, 12))
+        bristle.closeSubpath()
+        p.drawPath(bristle)
     elif kind=="spray":
         p.drawRect(9, 13, 6, 8)
         for dx, dy in [(18, 9), (21, 11), (19, 14)]:
